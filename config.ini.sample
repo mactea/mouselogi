@@ -1,44 +1,23 @@
-# MouseLogi config
-# Lines use: mouse_button = shortcut
-#
-# Mouse buttons:
-#   XButton1      rear side button / Back button
-#   XButton2      front side button / Forward button
-#   MButton       middle button
-#   WheelLeft     horizontal wheel left
-#   WheelRight    horizontal wheel right
-#   WheelUp       vertical wheel up
-#   WheelDown     vertical wheel down
-#   CID0053       Logitech HID++ control id 0x0053
-#   CID0056       Logitech HID++ control id 0x0056
-#   CID00C3       Logitech HID++ control id 0x00C3
-#
-# Shortcuts:
-#   Ctrl+C
-#   Ctrl+Shift+P
-#   Alt+Left
-#   Alt+Right
-#   RightAlt
-#   RightAlt+E
-#   Win+Shift+S
-#
-# Device-specific blocks are optional. Use the Bluetooth device address shown
-# by MouseLogiHidProbe.exe --list, for example C7284491160D.
-
+# MouseLogi
+# 保存后自动生效。可使用中文设置窗口修改，无需编辑此文件。
 XButton1 = Alt+Left
 XButton2 = Alt+Right
 
+# 取消下面示例前的井号可以启用相应操作。
 # MButton = Ctrl+W
 # WheelLeft = Ctrl+PageUp
 # WheelRight = Ctrl+PageDown
-# CID0053 = Alt+Left
+# XButton1.Hold = Win+Shift+S
+# XButton2.Double = Ctrl+Shift+T
+# XButton1+XButton2 = Win+D
+# XButton1.Left = Ctrl+Shift+Tab
+# XButton1.Right = Ctrl+Tab
+
+# [mouse:112233445566]
+# CID0053 = RightAlt
 # CID0056 = Alt+Right
 # CID00C3 = Win+Shift+S
 
-# [mouse:C7284491160D]
-# CID0053 = RightAlt
-# CID0056 = Alt+Right
-#
-# [mouse:DF981F4DA84A]
-# CID0053 = Win+Shift+S
-# CID0056 = Alt+Left
+# [app:chrome.exe]
+# XButton1 = Ctrl+Shift+T
+# XButton2 = Ctrl+W

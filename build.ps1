@@ -1,3 +1,4 @@
+param([switch]$Test)
 $ErrorActionPreference = "Stop"
 
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -28,6 +29,7 @@ if (-not $csc) {
     /reference:System.Windows.Forms.dll `
     /reference:System.Drawing.dll `
     "$source"
+if ($LASTEXITCODE -ne 0) { throw "C# build failed with exit code $LASTEXITCODE." }
 
 if (-not (Test-Path $runtimeConfig)) {
     Copy-Item -Path $sampleConfig -Destination $runtimeConfig
@@ -35,3 +37,13 @@ if (-not (Test-Path $runtimeConfig)) {
 
 Write-Host "Built $exe"
 Write-Host "Config: $runtimeConfig"
+
+if ($Test) {
+    foreach ($arch in @("x64","x86")) {
+        $runner = Join-Path $outDir "Layout-$arch.exe"
+        & $csc /nologo /target:exe "/platform:$arch" "/out:$runner" /main:Layout /reference:System.Windows.Forms.dll /reference:System.Drawing.dll $source (Join-Path $root "tests\Layout.cs")
+        if ($LASTEXITCODE -ne 0) { throw "Layout build failed." }
+        & $runner
+        if ($LASTEXITCODE -ne 0) { throw "INPUT size mismatch." }
+    }
+}

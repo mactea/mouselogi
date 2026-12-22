@@ -1,10 +1,8 @@
+param([switch]$Test)
 $ErrorActionPreference = "Stop"
 
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
 $outDir = Join-Path $root "bin\native"
-$source = Join-Path $root "MouseLogiNative.cpp"
-$probeSource = Join-Path $root "MouseLogiProbe.cpp"
-$hidProbeSource = Join-Path $root "MouseLogiHidProbe.cpp"
 $exe = Join-Path $outDir "MouseLogiNative.exe"
 $probeExe = Join-Path $outDir "MouseLogiProbe.exe"
 $hidProbeExe = Join-Path $outDir "MouseLogiHidProbe.exe"
@@ -37,23 +35,41 @@ if (-not (Test-Path $vcvars)) {
 }
 
 $cmd = Join-Path $env:TEMP ("build-mouselogi-native-{0}.cmd" -f ([Guid]::NewGuid().ToString("N")))
+$env:ML_VCVARS = $vcvars
+$env:ML_ROOT = $root
+$env:ML_OUT = $outDir
+$env:ML_TEST = if ($Test) { "1" } else { "0" }
 @"
 @echo off
-call "$vcvars" >nul
-cl.exe /nologo /utf-8 /O2 /MT /EHsc /W4 /DUNICODE /D_UNICODE /Fo"$outDir\MouseLogiNative.obj" /Fe"$exe" "$source" user32.lib kernel32.lib shell32.lib gdi32.lib hid.lib setupapi.lib psapi.lib /link /SUBSYSTEM:WINDOWS /OPT:REF /OPT:ICF
-if errorlevel 1 exit /b %errorlevel%
-cl.exe /nologo /utf-8 /O2 /MT /EHsc /W4 /DUNICODE /D_UNICODE /Fo"$outDir\MouseLogiProbe.obj" /Fe"$probeExe" "$probeSource" user32.lib kernel32.lib /link /SUBSYSTEM:CONSOLE /OPT:REF /OPT:ICF
-if errorlevel 1 exit /b %errorlevel%
-cl.exe /nologo /utf-8 /O2 /MT /EHsc /W4 /DUNICODE /D_UNICODE /Fo"$outDir\MouseLogiHidProbe.obj" /Fe"$hidProbeExe" "$hidProbeSource" user32.lib kernel32.lib hid.lib setupapi.lib /link /SUBSYSTEM:CONSOLE /OPT:REF /OPT:ICF
+setlocal
+call "%ML_VCVARS%" >nul
+if errorlevel 1 exit /b 1
+cd /d "%ML_ROOT%"
+if errorlevel 1 exit /b 1
+set "FLAGS=/nologo /std:c++17 /utf-8 /O2 /MT /EHsc /W4 /DUNICODE /D_UNICODE"
+set "LIBS=user32.lib kernel32.lib shell32.lib gdi32.lib hid.lib setupapi.lib psapi.lib advapi32.lib"
+rc.exe /nologo /fo "%ML_OUT%\MouseLogi.res" assets\MouseLogi.rc
+if errorlevel 1 exit /b 1
+cl.exe %FLAGS% /Fo"%ML_OUT%\MouseLogiNative.obj" /Fe"%ML_OUT%\MouseLogiNative.exe" MouseLogiNative.cpp "%ML_OUT%\MouseLogi.res" %LIBS% /link /SUBSYSTEM:WINDOWS /OPT:REF /OPT:ICF
+if errorlevel 1 exit /b 1
+cl.exe %FLAGS% /Fo"%ML_OUT%\MouseLogiProbe.obj" /Fe"%ML_OUT%\MouseLogiProbe.exe" MouseLogiProbe.cpp user32.lib kernel32.lib /link /SUBSYSTEM:CONSOLE /OPT:REF /OPT:ICF
+if errorlevel 1 exit /b 1
+cl.exe %FLAGS% /Fo"%ML_OUT%\MouseLogiHidProbe.obj" /Fe"%ML_OUT%\MouseLogiHidProbe.exe" MouseLogiHidProbe.cpp user32.lib kernel32.lib hid.lib setupapi.lib /link /SUBSYSTEM:CONSOLE /OPT:REF /OPT:ICF
+if errorlevel 1 exit /b 1
+if "%ML_TEST%"=="0" exit /b 0
+cl.exe %FLAGS% /Fo"%ML_OUT%\Tests.obj" /Fe"%ML_OUT%\Tests.exe" tests\Tests.cpp "%ML_OUT%\MouseLogi.res" %LIBS% /link /SUBSYSTEM:CONSOLE
+if errorlevel 1 exit /b 1
+"%ML_OUT%\Tests.exe"
 "@ | Set-Content -Encoding ASCII -Path $cmd
 
 try {
-    & cmd.exe /c "`"$cmd`""
+    & cmd.exe /d /c "`"$cmd`""
     if ($LASTEXITCODE -ne 0) {
         throw "Native build failed with exit code $LASTEXITCODE."
     }
 }
 finally {
+    Remove-Item Env:ML_VCVARS, Env:ML_ROOT, Env:ML_OUT, Env:ML_TEST -ErrorAction SilentlyContinue
     Remove-Item -LiteralPath $cmd -Force -ErrorAction SilentlyContinue
 }
 

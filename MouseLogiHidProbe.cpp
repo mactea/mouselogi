@@ -21,8 +21,12 @@
 #include <thread>
 #include <vector>
 
+#include "src/ConfigFile.h"
+#include "src/HidIo.h"
 namespace
 {
+    bool g_save = false;
+    bool g_saveFailed = false;
     struct HidDevice
     {
         int index = 0;
@@ -276,56 +280,6 @@ namespace
         return dir.substr(0, slash);
     }
 
-    bool ReadTextFile(const std::wstring& path, std::string* content)
-    {
-        HANDLE file = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
-        if (file == INVALID_HANDLE_VALUE)
-        {
-            content->clear();
-            return false;
-        }
-
-        LARGE_INTEGER size = {};
-        if (!GetFileSizeEx(file, &size) || size.QuadPart < 0 || size.QuadPart > 1024 * 1024)
-        {
-            CloseHandle(file);
-            return false;
-        }
-
-        content->assign(static_cast<size_t>(size.QuadPart), '\0');
-        DWORD read = 0;
-        BOOL ok = TRUE;
-        if (!content->empty())
-        {
-            ok = ReadFile(file, &(*content)[0], static_cast<DWORD>(content->size()), &read, NULL);
-        }
-        CloseHandle(file);
-        if (!ok)
-        {
-            return false;
-        }
-        content->resize(read);
-        return true;
-    }
-
-    bool WriteTextFile(const std::wstring& path, const std::string& content)
-    {
-        HANDLE file = CreateFileW(path.c_str(), GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
-        if (file == INVALID_HANDLE_VALUE)
-        {
-            return false;
-        }
-
-        DWORD written = 0;
-        BOOL ok = TRUE;
-        if (!content.empty())
-        {
-            ok = WriteFile(file, content.data(), static_cast<DWORD>(content.size()), &written, NULL);
-        }
-        CloseHandle(file);
-        return ok && written == content.size();
-    }
-
     std::string NarrowAsciiString(const std::wstring& value)
     {
         std::string result;
@@ -358,81 +312,23 @@ namespace
         return result;
     }
 
-    std::string TrimAscii(const std::string& value)
+
+    void OutputTemplates(const std::wstring& path, const std::wstring& id,
+                         const std::vector<std::string>& lines)
     {
-        size_t start = 0;
-        while (start < value.size() && std::isspace(static_cast<unsigned char>(value[start])) != 0)
-        {
-            ++start;
-        }
-
-        size_t end = value.size();
-        while (end > start && std::isspace(static_cast<unsigned char>(value[end - 1])) != 0)
-        {
-            --end;
-        }
-        return value.substr(start, end - start);
-    }
-
-    std::string NormalizeDeviceIdAscii(const std::string& value)
-    {
-        std::wstring wide(value.begin(), value.end());
-        return NarrowAsciiString(NormalizeDeviceId(wide));
-    }
-
-    bool TryGetSectionDeviceId(const std::string& line, std::string* deviceId)
-    {
-        std::string trimmed = TrimAscii(line);
-        if (trimmed.size() < 2 || trimmed[0] != '[' || trimmed[trimmed.size() - 1] != ']')
-        {
-            return false;
-        }
-
-        std::string section = TrimAscii(trimmed.substr(1, trimmed.size() - 2));
-        size_t separator = section.find_first_of(":=");
-        std::string value = separator == std::string::npos ? section : section.substr(separator + 1);
-        std::string normalized = NormalizeDeviceIdAscii(value);
-        if (normalized.size() < 6)
-        {
-            return false;
-        }
-
-        *deviceId = normalized;
-        return true;
-    }
-
-    std::vector<std::string> SplitLines(const std::string& content)
-    {
-        std::vector<std::string> lines;
-        size_t start = 0;
-        while (start <= content.size())
-        {
-            size_t end = content.find_first_of("\r\n", start);
-            if (end == std::string::npos)
-            {
-                lines.push_back(content.substr(start));
-                break;
+        if (id.empty() || lines.empty()) return;
+        if (!g_save) {
+            std::wcout << L"预览，未改动配置。需要保存时加 --save 参数。" << std::endl
+                       << L"[mouse:" << id << L"]" << std::endl;
+            for (auto& line:lines) {
+                if (line.find('=')!=line.npos) std::wcout << std::wstring(line.begin(),line.end()) << std::endl;
             }
-
-            lines.push_back(content.substr(start, end - start));
-            start = end + 1;
-            while (start < content.size() && (content[start] == '\r' || content[start] == '\n'))
-            {
-                ++start;
-            }
+            return;
         }
-        return lines;
-    }
-
-    std::string JoinLines(const std::vector<std::string>& lines)
-    {
-        std::string content;
-        for (size_t i = 0; i < lines.size(); ++i)
-        {
-            content += lines[i];
-            content += "\r\n";
-        }
-        return content;
+        if (!config_file::AppendTemplates(path,NarrowAsciiString(id),lines)) {
+            std::wcerr << L"无法安全更新，未覆盖配置文件 " << path << std::endl;
+            g_saveFailed = true;
+        } else std::wcout << L"配置已检查并保存，重复项自动跳过 " << path << std::endl;
     }
 
     std::string CidName(USHORT cid)
@@ -442,68 +338,10 @@ namespace
         return stream.str();
     }
 
-    void AppendLinesToMouseBlock(const HidDevice& device, const std::vector<std::string>& linesToAppend)
+    void AppendLinesToMouseBlock(const HidDevice& device, const std::vector<std::string>& lines)
     {
-        if (device.deviceId.empty() || linesToAppend.empty())
-        {
-            return;
-        }
-
-        std::wstring configPath = GetExeDirectory() + L"\\config.ini";
-        std::string content;
-        ReadTextFile(configPath, &content);
-        std::vector<std::string> lines = SplitLines(content);
-        std::string id = NarrowAsciiString(device.deviceId);
-        std::string name = Utf8String(device.displayName);
-
-        size_t blockStart = lines.size();
-        size_t blockEnd = lines.size();
-        for (size_t i = 0; i < lines.size(); ++i)
-        {
-            std::string sectionId;
-            if (TryGetSectionDeviceId(lines[i], &sectionId) && sectionId == id)
-            {
-                blockStart = i;
-                blockEnd = lines.size();
-                for (size_t j = i + 1; j < lines.size(); ++j)
-                {
-                    std::string trimmed = TrimAscii(lines[j]);
-                    if (trimmed.size() >= 2 && trimmed[0] == '[' && trimmed[trimmed.size() - 1] == ']')
-                    {
-                        blockEnd = j;
-                        break;
-                    }
-                }
-                break;
-            }
-        }
-
-        std::vector<std::string> insertLines;
-        insertLines.push_back("# MouseLogiHidProbe 检测到的 HID++ 控制项");
-        if (!name.empty())
-        {
-            insertLines.push_back("# 鼠标：" + name);
-        }
-        for (size_t i = 0; i < linesToAppend.size(); ++i)
-        {
-            insertLines.push_back(linesToAppend[i]);
-        }
-
-        if (blockStart == lines.size())
-        {
-            if (!lines.empty() && !TrimAscii(lines.back()).empty())
-            {
-                lines.push_back("");
-            }
-            lines.push_back("[mouse:" + id + "]");
-            blockEnd = lines.size();
-        }
-
-        lines.insert(lines.begin() + static_cast<std::ptrdiff_t>(blockEnd), insertLines.begin(), insertLines.end());
-        WriteTextFile(configPath, JoinLines(lines));
-        ConsoleWriteLine(L"已写入配置块：" + configPath + L" [mouse:" + device.deviceId + L"]");
+        OutputTemplates(GetExeDirectory()+L"\\config.ini",device.deviceId,lines);
     }
-
     bool TryOpenForInfo(const std::wstring& path, HANDLE* handle)
     {
         *handle = CreateFileW(
@@ -689,7 +527,14 @@ namespace
         }
     }
 
-    void PrintReport(const HidDevice& device, const std::vector<BYTE>& report, DWORD bytesRead)
+    struct HidppBasics
+    {
+        BYTE deviceIndex = 0;
+        BYTE featureSetIndex = 0;
+        BYTE specialKeysIndex = 0;
+    };
+
+    void PrintReport(const HidDevice& device, const std::vector<BYTE>& report, DWORD bytesRead, HidppBasics basics)
     {
         std::lock_guard<std::mutex> lock(g_consoleMutex);
         std::wcout << Timestamp()
@@ -701,7 +546,7 @@ namespace
                    << L" 长度=" << bytesRead
                    << L" 数据=" << BytesToHex(report.data(), bytesRead, 64)
                    << std::endl;
-        if (report.size() >= 6 && report[0] == 0x11)
+        if (hid_io::Notification(report,bytesRead,basics.deviceIndex,basics.specialKeysIndex))
         {
             AddDetectedCid(device, static_cast<USHORT>((report[4] << 8) | report[5]));
         }
@@ -719,7 +564,7 @@ namespace
                    << error << L" " << LastErrorText(error) << std::endl;
     }
 
-    void ReaderThread(HidDevice device)
+    void ReaderThread(HidDevice device, HidppBasics basics)
     {
         if (!device.canOpenForRead || device.inputReportLength == 0)
         {
@@ -767,7 +612,7 @@ namespace
                     DWORD waitResult = WaitForMultipleObjects(2, waitHandles, FALSE, INFINITE);
                     if (waitResult == WAIT_OBJECT_0)
                     {
-                        CancelIo(handle);
+                        hid_io::CancelAndWait(handle,&overlapped);
                         break;
                     }
 
@@ -785,7 +630,9 @@ namespace
                     }
                     else
                     {
-                        PrintReadError(device, GetLastError());
+                        DWORD waitError=GetLastError();
+                        hid_io::CancelAndWait(handle,&overlapped);
+                        PrintReadError(device,waitError);
                         break;
                     }
                 }
@@ -816,7 +663,7 @@ namespace
 
             if (changed)
             {
-                PrintReport(device, buffer, bytesRead);
+                PrintReport(device, buffer, bytesRead, basics);
                 previous.assign(buffer.begin(), buffer.begin() + bytesRead);
             }
         }
@@ -885,134 +732,11 @@ namespace
 
         bool Request(BYTE deviceIndex, BYTE featureIndex, BYTE functionId, const std::vector<BYTE>& params, std::vector<BYTE>* response)
         {
-            if (handle_ == INVALID_HANDLE_VALUE)
-            {
-                return false;
-            }
-
-            std::vector<BYTE> request(device_.outputReportLength, 0);
-            request[0] = 0x11; // HID++ long report
-            request[1] = deviceIndex;
-            request[2] = featureIndex;
-            request[3] = static_cast<BYTE>((functionId << 4) | 0x0A); // software id 0xA
-            for (size_t i = 0; i < params.size() && 4 + i < request.size(); ++i)
-            {
-                request[4 + i] = params[i];
-            }
-
-            HidD_FlushQueue(handle_);
-
-            if (!WriteReport(request))
-            {
-                return false;
-            }
-
-            DWORD deadline = GetTickCount() + 900;
-            while (static_cast<LONG>(deadline - GetTickCount()) > 0)
-            {
-                std::vector<BYTE> candidate;
-                DWORD timeout = deadline - GetTickCount();
-                if (!ReadReport(timeout, &candidate))
-                {
-                    return false;
-                }
-
-                if (candidate.size() >= 4 &&
-                    candidate[0] == 0x11 &&
-                    candidate[1] == deviceIndex &&
-                    candidate[2] == featureIndex &&
-                    candidate[3] == request[3])
-                {
-                    *response = candidate;
-                    return true;
-                }
-
-                // HID++ error response. Byte 4 usually contains the original feature index.
-                if (candidate.size() >= 7 &&
-                    candidate[0] == 0x11 &&
-                    candidate[1] == deviceIndex &&
-                    candidate[2] == 0xFF &&
-                    candidate[4] == featureIndex &&
-                    candidate[5] == request[3])
-                {
-                    *response = candidate;
-                    return true;
-                }
-            }
-
-            return false;
+            return hid_io::Request(handle_,device_.inputReportLength,device_.outputReportLength,
+                                   deviceIndex,featureIndex,functionId,params,response);
         }
 
     private:
-        bool WriteReport(const std::vector<BYTE>& report)
-        {
-            HANDLE event = CreateEventW(NULL, TRUE, FALSE, NULL);
-            if (event == NULL)
-            {
-                return false;
-            }
-
-            OVERLAPPED overlapped = {};
-            overlapped.hEvent = event;
-            DWORD written = 0;
-            BOOL ok = WriteFile(handle_, report.data(), static_cast<DWORD>(report.size()), &written, &overlapped);
-            if (!ok && GetLastError() == ERROR_IO_PENDING)
-            {
-                DWORD waitResult = WaitForSingleObject(event, 1000);
-                if (waitResult == WAIT_OBJECT_0)
-                {
-                    ok = GetOverlappedResult(handle_, &overlapped, &written, FALSE);
-                }
-                else
-                {
-                    CancelIo(handle_);
-                    ok = FALSE;
-                }
-            }
-
-            CloseHandle(event);
-            return ok && written == report.size();
-        }
-
-        bool ReadReport(DWORD timeoutMs, std::vector<BYTE>* report)
-        {
-            report->assign(device_.inputReportLength, 0);
-
-            HANDLE event = CreateEventW(NULL, TRUE, FALSE, NULL);
-            if (event == NULL)
-            {
-                return false;
-            }
-
-            OVERLAPPED overlapped = {};
-            overlapped.hEvent = event;
-            DWORD bytesRead = 0;
-            BOOL ok = ReadFile(handle_, report->data(), static_cast<DWORD>(report->size()), &bytesRead, &overlapped);
-            if (!ok && GetLastError() == ERROR_IO_PENDING)
-            {
-                DWORD waitResult = WaitForSingleObject(event, timeoutMs);
-                if (waitResult == WAIT_OBJECT_0)
-                {
-                    ok = GetOverlappedResult(handle_, &overlapped, &bytesRead, FALSE);
-                }
-                else
-                {
-                    CancelIo(handle_);
-                    CloseHandle(event);
-                    return false;
-                }
-            }
-
-            CloseHandle(event);
-            if (!ok || bytesRead == 0)
-            {
-                return false;
-            }
-
-            report->resize(bytesRead);
-            return true;
-        }
-
         HidDevice device_;
         HANDLE handle_;
     };
@@ -1026,7 +750,7 @@ namespace
     {
         if (response.size() >= 7 && response[2] == 0xFF)
         {
-            return response[6];
+            return response[5];
         }
         return 0;
     }
@@ -1057,13 +781,6 @@ namespace
         *featureType = response[5];
         return *featureIndex != 0;
     }
-
-    struct HidppBasics
-    {
-        BYTE deviceIndex = 0;
-        BYTE featureSetIndex = 0;
-        BYTE specialKeysIndex = 0;
-    };
 
     struct HidppControl
     {
@@ -1118,7 +835,7 @@ namespace
             }
         }
 
-        if (basics->deviceIndex == 0 || basics->featureSetIndex == 0)
+        if (basics->featureSetIndex == 0)
         {
             return false;
         }
@@ -1173,10 +890,8 @@ namespace
             reporting |= 0x01;
         }
 
-        if (rawXY)
-        {
-            reporting |= 0x30; // rawXY + rvalid
-        }
+        if (rawXY) reporting |= 0x30; // rawXY + rvalid
+        else if (!divert) reporting |= 0x20; // clear temporary raw XY reporting
 
         std::vector<BYTE> params;
         params.push_back(static_cast<BYTE>((cid >> 8) & 0xFF));
@@ -1188,6 +903,27 @@ namespace
         std::vector<BYTE> result;
         return HidppRequestParams(session, basics.deviceIndex, basics.specialKeysIndex, 0x03, params, &result);
     }
+
+    struct TemporaryDiversion
+    {
+        const HidDevice& device;
+        HidppBasics& basics;
+        std::vector<USHORT>& cids;
+        void Restore() noexcept
+        {
+            if (cids.empty()) return;
+            try {
+                HidppSession session(device);
+                bool ready=session.Open();
+                for (USHORT cid:cids) {
+                    if (!ready || !SetCidReporting(&session,basics,cid,false,false))
+                        std::wcerr << L"按键恢复失败，请重开鼠标 " << HexWord(cid) << std::endl;
+                }
+            } catch (...) { std::wcerr << L"请重开鼠标以恢复按键。" << std::endl; }
+            cids.clear();
+        }
+        ~TemporaryDiversion() { Restore(); }
+    };
 
     const HidDevice* FindHidppDevice(const std::vector<HidDevice>& devices)
     {
@@ -1321,6 +1057,8 @@ namespace
         HidppBasics basics;
         std::vector<HidppControl> controls;
         std::vector<USHORT> divertedCids;
+        divertedCids.reserve(256);
+        TemporaryDiversion guard{*hidppDevice,basics,divertedCids};
 
         {
             HidppSession session(*hidppDevice);
@@ -1342,6 +1080,7 @@ namespace
                 bool divertable = (controls[i].flags & 0x20) != 0;
                 bool virtualControl = (controls[i].flags & 0x80) != 0;
                 bool rawXYCapable = (controls[i].additionalFlags & 0x01) != 0;
+                if (g_stop.load()) break;
                 if (!divertable || virtualControl)
                 {
                     continue;
@@ -1369,7 +1108,7 @@ namespace
         std::wcout << L"这里会监听包含 CID 的 HID 报告。按 Esc 或 Ctrl+C 停止。" << std::endl;
         std::wcout << std::endl;
 
-        std::thread reader(ReaderThread, *hidppDevice);
+        std::thread reader(ReaderThread, *hidppDevice, basics);
         while (!g_stop.load())
         {
             if (_kbhit())
@@ -1393,14 +1132,7 @@ namespace
         }
 
         std::wcout << L"正在恢复临时接管的控制项。" << std::endl;
-        HidppSession restoreSession(*hidppDevice);
-        if (restoreSession.Open())
-        {
-            for (size_t i = 0; i < divertedCids.size(); ++i)
-            {
-                SetCidReporting(&restoreSession, basics, divertedCids[i], false, false);
-            }
-        }
+        guard.Restore();
 
         WriteAllDetectedCidConfigResults();
     }
@@ -1485,11 +1217,11 @@ namespace
             return false;
         }
 
-        DWORD deadline = GetTickCount() + timeoutMs;
+        const auto deadline = GetTickCount64() + timeoutMs;
         std::vector<BYTE> buffer(device.inputReportLength, 0);
         bool found = false;
 
-        while (!g_stop.load() && static_cast<LONG>(deadline - GetTickCount()) > 0)
+        while (!g_stop.load() && GetTickCount64() < deadline)
         {
             OVERLAPPED overlapped = {};
             overlapped.hEvent = event;
@@ -1499,12 +1231,12 @@ namespace
             BOOL ok = ReadFile(handle, buffer.data(), static_cast<DWORD>(buffer.size()), &bytesRead, &overlapped);
             if (!ok && GetLastError() == ERROR_IO_PENDING)
             {
-                DWORD remaining = deadline - GetTickCount();
+                DWORD remaining = hid_io::Remaining(deadline,GetTickCount64());
                 HANDLE waitHandles[2] = { g_stopEvent, event };
                 DWORD waitResult = WaitForMultipleObjects(2, waitHandles, FALSE, remaining);
                 if (waitResult == WAIT_OBJECT_0)
                 {
-                    CancelIo(handle);
+                    hid_io::CancelAndWait(handle,&overlapped);
                     break;
                 }
                 if (waitResult == WAIT_OBJECT_0 + 1)
@@ -1513,20 +1245,18 @@ namespace
                 }
                 else
                 {
-                    CancelIo(handle);
+                    hid_io::CancelAndWait(handle,&overlapped);
                     break;
                 }
             }
 
-            if (!ok || bytesRead < 6)
+            if (!ok) break;
+            if (bytesRead < 6)
             {
                 continue;
             }
 
-            if (buffer[0] == 0x11 &&
-                buffer[1] == basics.deviceIndex &&
-                buffer[2] == basics.specialKeysIndex &&
-                buffer[3] == 0x00)
+            if (hid_io::Notification(buffer,bytesRead,basics.deviceIndex,basics.specialKeysIndex))
             {
                 USHORT candidateCid = static_cast<USHORT>((buffer[4] << 8) | buffer[5]);
                 if (candidateCid != 0)
@@ -1620,6 +1350,8 @@ namespace
         HidppBasics basics;
         std::vector<HidppControl> controls;
         std::vector<USHORT> divertedCids;
+        divertedCids.reserve(256);
+        TemporaryDiversion guard{*hidppDevice,basics,divertedCids};
 
         {
             HidppSession session(*hidppDevice);
@@ -1641,6 +1373,7 @@ namespace
                 bool divertable = (controls[i].flags & 0x20) != 0;
                 bool virtualControl = (controls[i].flags & 0x80) != 0;
                 bool rawXYCapable = (controls[i].additionalFlags & 0x01) != 0;
+                if (g_stop.load()) break;
                 if (!divertable || virtualControl)
                 {
                     continue;
@@ -1672,7 +1405,7 @@ namespace
         ConsoleWriteLine(L"按 S 跳过当前步骤。按 Esc 或 Ctrl+C 退出。");
         ConsoleWriteLine();
 
-        for (size_t i = 0; i < stepCount; ++i)
+        for (size_t i = 0; i < stepCount && !g_stop.load(); ++i)
         {
             GuideResult result;
             result.name = steps[i].name;
@@ -1683,7 +1416,8 @@ namespace
             ConsoleWriteLine(std::wstring(L"  ") + steps[i].instruction);
             ConsoleWriteLine(L"  等待输入：Enter=开始本步骤，S=跳过，Esc=退出。");
 
-            int key = _getch();
+            while (!g_stop.load() && !_kbhit()) Sleep(40);
+            int key = g_stop.load() ? 27 : _getch();
             if (key == 27)
             {
                 g_stop.store(true);
@@ -1723,14 +1457,7 @@ namespace
         }
 
         ConsoleWriteLine(L"正在恢复临时切换的按键上报模式。");
-        HidppSession restoreSession(*hidppDevice);
-        if (restoreSession.Open())
-        {
-            for (size_t i = 0; i < divertedCids.size(); ++i)
-            {
-                SetCidReporting(&restoreSession, basics, divertedCids[i], false, false);
-            }
-        }
+        guard.Restore();
 
         ConsoleWriteLine();
         ConsoleWriteLine(L"引导结果：");
@@ -1773,7 +1500,8 @@ int wmain(int argc, wchar_t** argv)
     bool mxMaster4Guide = false;
     for (int i = 1; i < argc; ++i)
     {
-        if (_wcsicmp(argv[i], L"--list") == 0)
+        if (_wcsicmp(argv[i], L"--save") == 0) g_save = true;
+        else if (_wcsicmp(argv[i], L"--list") == 0)
         {
             listOnly = true;
         }
@@ -1828,34 +1556,34 @@ int wmain(int argc, wchar_t** argv)
     {
         PrintHidppInfo(devices);
         CloseHandle(g_stopEvent);
-        return 0;
+        return g_saveFailed ? 1 : 0;
     }
 
     if (divertWatch)
     {
         DivertAndWatch(devices);
         CloseHandle(g_stopEvent);
-        return 0;
+        return g_saveFailed ? 1 : 0;
     }
 
     if (mouseGuide)
     {
         RunMouseGuide(devices);
         CloseHandle(g_stopEvent);
-        return 0;
+        return g_saveFailed ? 1 : 0;
     }
 
     if (mxMaster4Guide)
     {
         RunMxMaster4Guide(devices);
         CloseHandle(g_stopEvent);
-        return 0;
+        return g_saveFailed ? 1 : 0;
     }
 
     if (listOnly)
     {
         CloseHandle(g_stopEvent);
-        return 0;
+        return g_saveFailed ? 1 : 0;
     }
 
     std::vector<std::thread> threads;
@@ -1863,7 +1591,7 @@ int wmain(int argc, wchar_t** argv)
     {
         if (devices[i].canOpenForRead && devices[i].inputReportLength > 0)
         {
-            threads.push_back(std::thread(ReaderThread, devices[i]));
+            threads.push_back(std::thread(ReaderThread, devices[i], HidppBasics{}));
         }
     }
 
@@ -1883,7 +1611,8 @@ int wmain(int argc, wchar_t** argv)
     {
         if (_kbhit())
         {
-            int key = _getch();
+            while (!g_stop.load() && !_kbhit()) Sleep(40);
+            int key = g_stop.load() ? 27 : _getch();
             if (key == 27)
             {
                 g_stop.store(true);

@@ -15,8 +15,12 @@
 #include <string>
 #include <vector>
 
+#include "src/ConfigFile.h"
+#include "src/MouseCatalog.h"
 namespace
 {
+    bool g_save = false;
+    bool g_saveFailed = false;
     HHOOK g_mouseHook = NULL;
     HWND g_window = NULL;
     std::map<HANDLE, int> g_deviceIndexes;
@@ -212,25 +216,6 @@ namespace
         return 0;
     }
 
-    std::wstring KnownMouseName(USHORT productId)
-    {
-        switch (productId)
-        {
-            case 0xB023:
-                return L"MX Master 3";
-            case 0xB025:
-                return L"MX Anywhere 3";
-            case 0xB042:
-                return L"MX Master 4";
-            default:
-                if (productId != 0)
-                {
-                    return L"Logitech PID " + HexWord(productId);
-                }
-                return L"未知设备";
-        }
-    }
-
     std::wstring NarrowAscii(const std::wstring& value)
     {
         std::wstring result;
@@ -296,9 +281,10 @@ namespace
     {
         MouseIdentity identity;
         identity.rawName = GetRawInputDeviceName(device);
-        identity.deviceId = ExtractDeviceIdFromPath(identity.rawName);
+        auto mouse=catalog::Describe(identity.rawName);
+        identity.deviceId.assign(mouse.id.begin(),mouse.id.end());
         identity.productId = ExtractProductIdFromPath(identity.rawName);
-        identity.deviceName = KnownMouseName(identity.productId);
+        identity.deviceName = mouse.name;
         return identity;
     }
 
@@ -687,56 +673,6 @@ namespace
         return dir.substr(0, slash);
     }
 
-    bool ReadTextFile(const std::wstring& path, std::string* content)
-    {
-        HANDLE file = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
-        if (file == INVALID_HANDLE_VALUE)
-        {
-            content->clear();
-            return false;
-        }
-
-        LARGE_INTEGER size = {};
-        if (!GetFileSizeEx(file, &size) || size.QuadPart < 0 || size.QuadPart > 1024 * 1024)
-        {
-            CloseHandle(file);
-            return false;
-        }
-
-        content->assign(static_cast<size_t>(size.QuadPart), '\0');
-        DWORD read = 0;
-        BOOL ok = TRUE;
-        if (!content->empty())
-        {
-            ok = ReadFile(file, &(*content)[0], static_cast<DWORD>(content->size()), &read, NULL);
-        }
-        CloseHandle(file);
-        if (!ok)
-        {
-            return false;
-        }
-        content->resize(read);
-        return true;
-    }
-
-    bool WriteTextFile(const std::wstring& path, const std::string& content)
-    {
-        HANDLE file = CreateFileW(path.c_str(), GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
-        if (file == INVALID_HANDLE_VALUE)
-        {
-            return false;
-        }
-
-        DWORD written = 0;
-        BOOL ok = TRUE;
-        if (!content.empty())
-        {
-            ok = WriteFile(file, content.data(), static_cast<DWORD>(content.size()), &written, NULL);
-        }
-        CloseHandle(file);
-        return ok && written == content.size();
-    }
-
     std::string NarrowAsciiString(const std::wstring& value)
     {
         std::string result;
@@ -751,167 +687,23 @@ namespace
         return result;
     }
 
-    std::string Utf8String(const std::wstring& value)
+
+    void OutputTemplates(const std::wstring& path, const std::wstring& id,
+                         const std::vector<std::string>& lines)
     {
-        if (value.empty())
-        {
-            return std::string();
-        }
-
-        int size = WideCharToMultiByte(CP_UTF8, 0, value.c_str(), static_cast<int>(value.size()), NULL, 0, NULL, NULL);
-        if (size <= 0)
-        {
-            return NarrowAsciiString(value);
-        }
-
-        std::string result(static_cast<size_t>(size), '\0');
-        WideCharToMultiByte(CP_UTF8, 0, value.c_str(), static_cast<int>(value.size()), &result[0], size, NULL, NULL);
-        return result;
-    }
-
-    std::string TrimAscii(const std::string& value)
-    {
-        size_t start = 0;
-        while (start < value.size() && std::isspace(static_cast<unsigned char>(value[start])) != 0)
-        {
-            ++start;
-        }
-
-        size_t end = value.size();
-        while (end > start && std::isspace(static_cast<unsigned char>(value[end - 1])) != 0)
-        {
-            --end;
-        }
-        return value.substr(start, end - start);
-    }
-
-    std::string NormalizeDeviceIdAscii(const std::string& value)
-    {
-        std::wstring wide(value.begin(), value.end());
-        return NarrowAsciiString(NormalizeDeviceId(wide));
-    }
-
-    bool TryGetSectionDeviceId(const std::string& line, std::string* deviceId)
-    {
-        std::string trimmed = TrimAscii(line);
-        if (trimmed.size() < 2 || trimmed[0] != '[' || trimmed[trimmed.size() - 1] != ']')
-        {
-            return false;
-        }
-
-        std::string section = TrimAscii(trimmed.substr(1, trimmed.size() - 2));
-        size_t separator = section.find_first_of(":=");
-        std::string value = separator == std::string::npos ? section : section.substr(separator + 1);
-        std::string normalized = NormalizeDeviceIdAscii(value);
-        if (normalized.size() < 6)
-        {
-            return false;
-        }
-
-        *deviceId = normalized;
-        return true;
-    }
-
-    std::vector<std::string> SplitLines(const std::string& content)
-    {
-        std::vector<std::string> lines;
-        size_t start = 0;
-        while (start <= content.size())
-        {
-            size_t end = content.find_first_of("\r\n", start);
-            if (end == std::string::npos)
-            {
-                lines.push_back(content.substr(start));
-                break;
+        if (id.empty() || lines.empty()) return;
+        if (!g_save) {
+            std::wcout << L"预览，未改动配置。需要保存时加 --save 参数。" << std::endl
+                       << L"[mouse:" << id << L"]" << std::endl;
+            for (auto& line:lines) {
+                if (line.find('=')!=line.npos) std::wcout << std::wstring(line.begin(),line.end()) << std::endl;
             }
-
-            lines.push_back(content.substr(start, end - start));
-            start = end + 1;
-            while (start < content.size() && (content[start] == '\r' || content[start] == '\n'))
-            {
-                ++start;
-            }
-        }
-        return lines;
-    }
-
-    std::string JoinLines(const std::vector<std::string>& lines)
-    {
-        std::string content;
-        for (size_t i = 0; i < lines.size(); ++i)
-        {
-            content += lines[i];
-            content += "\r\n";
-        }
-        return content;
-    }
-
-    void AppendLinesToMouseBlock(const std::wstring& configPath, const std::wstring& deviceId, const std::wstring& mouseName, const std::vector<std::string>& linesToAppend)
-    {
-        if (deviceId.empty() || linesToAppend.empty())
-        {
             return;
         }
-
-        std::string content;
-        ReadTextFile(configPath, &content);
-        std::vector<std::string> lines = SplitLines(content);
-        std::string id = NarrowAsciiString(deviceId);
-        std::string name = Utf8String(mouseName);
-
-        size_t blockStart = lines.size();
-        size_t blockEnd = lines.size();
-        for (size_t i = 0; i < lines.size(); ++i)
-        {
-            std::string sectionId;
-            if (TryGetSectionDeviceId(lines[i], &sectionId))
-            {
-                if (sectionId == id)
-                {
-                    blockStart = i;
-                    blockEnd = lines.size();
-                    for (size_t j = i + 1; j < lines.size(); ++j)
-                    {
-                        std::string ignored;
-                        std::string trimmed = TrimAscii(lines[j]);
-                        if (trimmed.size() >= 2 && trimmed[0] == '[' && trimmed[trimmed.size() - 1] == ']')
-                        {
-                            blockEnd = j;
-                            break;
-                        }
-                    }
-                    break;
-                }
-            }
-        }
-
-        std::vector<std::string> insertLines;
-        insertLines.push_back("# MouseLogiProbe 检测到的标准鼠标事件");
-        if (!name.empty())
-        {
-            insertLines.push_back("# 鼠标：" + name);
-        }
-        for (size_t i = 0; i < linesToAppend.size(); ++i)
-        {
-            insertLines.push_back(linesToAppend[i]);
-        }
-
-        if (blockStart == lines.size())
-        {
-            if (!lines.empty() && !TrimAscii(lines.back()).empty())
-            {
-                lines.push_back("");
-            }
-            lines.push_back("[mouse:" + id + "]");
-            if (!name.empty())
-            {
-                lines.push_back("# 鼠标：" + name);
-            }
-            blockEnd = lines.size();
-        }
-
-        lines.insert(lines.begin() + static_cast<std::ptrdiff_t>(blockEnd), insertLines.begin(), insertLines.end());
-        WriteTextFile(configPath, JoinLines(lines));
+        if (!config_file::AppendTemplates(path,NarrowAsciiString(id),lines)) {
+            std::wcerr << L"无法安全更新，未覆盖配置文件 " << path << std::endl;
+            g_saveFailed = true;
+        } else std::wcout << L"配置已检查并保存，重复项自动跳过 " << path << std::endl;
     }
 
     void WriteDetectedConfigResults()
@@ -923,7 +715,7 @@ namespace
 
         std::wstring configPath = GetExeDirectory() + L"\\config.ini";
         std::wcout << std::endl;
-        std::wcout << L"正在把检测到的标准鼠标事件写入 " << configPath << std::endl;
+        std::wcout << L"标准鼠标配置文件  " << configPath << std::endl;
 
         for (std::map<std::wstring, std::set<std::wstring> >::const_iterator it = g_detectedTriggersById.begin(); it != g_detectedTriggersById.end(); ++it)
         {
@@ -933,8 +725,8 @@ namespace
                 lines.push_back("# " + NarrowAsciiString(*trigger) + " = Ctrl+Shift+P");
             }
 
-            std::wstring mouseName = g_mouseNamesById[it->first];
-            AppendLinesToMouseBlock(configPath, it->first, mouseName, lines);
+            const auto& mouseName = g_mouseNamesById[it->first];
+            OutputTemplates(configPath,it->first,lines);
             std::wcout << L"  [" << it->first << L"] " << mouseName << L"：" << it->second.size() << L" 个触发项" << std::endl;
         }
     }
@@ -948,7 +740,8 @@ int wmain(int argc, wchar_t** argv)
     bool listOnly = false;
     for (int i = 1; i < argc; ++i)
     {
-        if (_wcsicmp(argv[i], L"--list") == 0)
+        if (_wcsicmp(argv[i], L"--save") == 0) g_save = true;
+        else if (_wcsicmp(argv[i], L"--list") == 0)
         {
             listOnly = true;
         }
@@ -1003,5 +796,5 @@ int wmain(int argc, wchar_t** argv)
 
     UnhookWindowsHookEx(g_mouseHook);
     WriteDetectedConfigResults();
-    return 0;
+    return g_saveFailed ? 1 : 0;
 }

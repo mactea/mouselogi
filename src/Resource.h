@@ -1,0 +1,14 @@
+#define ID_SETTINGS 101
+#define ID_SCOPE 102
+#define ID_BUTTON 103
+#define ID_ACTION 104
+#define ID_KEYS 105
+#define ID_STATUS 106
+#define ID_RULES 107
+#define ID_RESTORE 108
+#define ID_APPICON 109
+#define ID_DISCOVER 110
+#define ID_TITLE 111
+#define ID_CAPTION 112
+#define ID_LEARN 113
+#define ID_MICE 114

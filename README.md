@@ -1,192 +1,93 @@
 # MouseLogi
 
-一个轻量的 Windows 鼠标快捷键映射器，用来替代只做少量按键映射时显得过重的 Logi Options+。
-罗技的那个配置软件真是太贼鸡巴难用了，又重又耗资源，还登录不进去，真是莫名其妙。
+Windows 鼠标按键工具。主程序使用 Win32，提供中文设置窗口和系统托盘菜单。无需登录。默认后侧键后退，前侧键前进。
 
-## 最小资源版本
+## 直接使用
 
-优先用 native 版本：纯 Win32 程序，没有托盘、没有窗口、没有 .NET 运行时、没有轮询。它只挂一个低级鼠标 Hook，命中配置后用 `SendInput` 发快捷键。
+1. 把便携版解压到可写目录，双击 MouseLogi.exe。首次启动会在程序旁创建 config.ini。
+2. 在窗口上方确认鼠标名称。点「识别按键」，在 12 秒内按一下侧键、中键或滚动滚轮。也可以直接从列表选。选择操作，点击「保存设置」。也可以在操作栏直接输入 Ctrl+Shift+P 这样的组合键。
+3. 关闭窗口后继续在托盘运行。单击托盘图标或再次双击程序可打开设置。右键可暂停、恢复、开启登录自启或退出。自启默认关闭。
+4. 要撤销设置，选中列表中的一行，点击「移除选中项」。这会注释掉该条规则。如果有更早的相同规则，就会重新生效。
 
-构建：
+升级时先从托盘退出，再替换程序，保留旁边的 config.ini。启用自启后如果移动程序，请先取消自启，移动后再启用。
 
-```powershell
-.\build-native.ps1
-```
+## 功能和范围
 
-运行：
+- 单击、长按 500 毫秒、双击间隔 300 毫秒、同时按前后侧键、按住移动至少 45 像素。配置了额外动作后，单击会延后到松开或双击判定结束。只配置了长按等动作时，未设置的单击会被接管，想同时保留单击请另设单击操作。
+- 横纵向滚轮按累计滚动量触发，每 120 个单位为一格。只支持单击操作。
+- 应用规则按前台程序文件名匹配，英文名称忽略大小写。可以从使用范围下拉框选择，也可以输入程序名。窗口标题及输入内容不参与判断。
+- 通过 Windows Raw Input 和即插即用设备信息识别有线、无线接收器、蓝牙鼠标以及内置指针设备。打开设置后，上方下拉框展示设备信息，选中一行仅用于查看。优先使用蓝牙地址，其他设备根据 Windows 容器或设备路径分配本地 ID，换插口、重新配对可能改变 ID。
+- 设备插拔后自动更新，也可点「刷新设备」。Windows 或罗技接口未给出电量时显示「未提供电量」。刷新时可能短暂重建罗技特殊按键连接。
+- 普通按键走 Windows 鼠标消息。识别模式只在设置窗口位于前台时工作，超时或切换窗口自动退出。主程序不监听键盘输入。左键、右键保留给正常点击。
+- 对于提供独立 Consumer Control 接口的鼠标，程序可以识别与鼠标属于同一设备的多媒体键。点「识别按键」后，如果出现 Media 开头的编号，选择操作并保存即可。这些按键按设备匹配，只能附加快捷键，系统原功能可能同时执行。厂商私有键、仅改变硬件 DPI 的键、模拟键盘的宏键不保证可识别。驱动上报的按键总数不等同于可映射数量。
+- 罗技设备仍可使用 HID++ 特殊按键。识别条件为 VID 046D、Usage Page FF43、Usage 0202，输入和输出报告均至少 20 字节。蓝牙地址可用于区分不同设备。不同 HID 接口上的 CID 可分别映射，不保证支持同一接收器上的多鼠标。
+- Windows 低级鼠标 Hook 不含设备来源。中键、侧键、滚轮等标准事件共用当前选中配置，优先选择配置文件中最先匹配的在线设备。先应用全局和匹配设备的规则，同一按键同一动作以后写的为准，最后应用匹配程序的规则。
+- 后台线程在启动、设备变化、刷新和系统唤醒时更新设备列表。启用设备规则后，目标设备未在线时约 5 秒后重试。托盘黄色提示表示有异常，悬停可查看状态。
+- 管理员权限窗口可能拒绝普通权限程序发出的按键。若特殊键未恢复，请先从托盘退出，再关闭并重新打开鼠标。使用 HID 探测工具接管按键前请先退出主程序和其他映射软件。
 
-```powershell
-.\bin\native\MouseLogiNative.exe
-```
+关于设备分组和多媒体键解析可参阅 [Windows Raw Input](https://learn.microsoft.com/en-us/windows/win32/inputdev/about-raw-input) 和 [HidP_GetUsages](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/hidpi/nf-hidpi-hidp_getusages)。
 
-停止：
+## 手动配置
 
-```powershell
-.\bin\native\MouseLogiNative.exe --quit
-```
+默认用设置窗口即可。需要批量编辑时，在托盘菜单打开配置文件，使用 UTF-8 保存。大小限制 1 MiB。以 # 或分号开头的行为注释。配置错误时继续用上次成功载入的设置，托盘和设置窗口提示错误。合法的空配置会停用全部映射。
 
-重启：
-
-```powershell
-.\bin\native\MouseLogiNative.exe --reset
-```
-
-启用 `CIDxxxx` 映射时不要优先用 `Stop-Process -Force`，因为它会跳过恢复 HID++ divert 的清理逻辑。若误强制结束后按钮行为异常，关闭鼠标再打开即可恢复。
-
-配置文件在 `.\bin\native\config.ini`。修改配置后用 `--reset` 重启进程生效。
-
-如果同一台电脑配过多只 Logitech 鼠标，可以用鼠标 ID 分块。鼠标 ID 使用蓝牙设备地址，例如当前这只 `MX Master 3` 是 `C7284491160D`：
-
-```ini
-# 全局配置，所有鼠标都使用
-XButton1 = Alt+Left
-XButton2 = Alt+Right
-
-[mouse:C7284491160D]
-CID0053 = RightAlt
-CID0056 = Alt+Right
-
-[mouse:DF981F4DA84A]
-CID0053 = Win+Shift+S
-CID0056 = Alt+Left
-```
-
-块名也可以写成 `[device:C7284491160D]` 或 `[id:C7284491160D]`。没有块名的配置仍按全局配置处理；匹配当前鼠标 ID 的配置块会按文件顺序覆盖前面的同名按键。
-
-Logitech HID++ 特殊按钮也可以直接用 CID 配置。只有配置里出现 `CIDxxxx` 时，程序才会启用 HID++ divert：
-
-```ini
-CID0053 = Alt+Left
-CID0056 = Alt+Right
-CID00C3 = Win+Shift+S
-```
-
-你刚探测到的三个 CID 是 `0x0056`、`0x00C3`、`0x0053`。如果某个 CID 对应的物理键不是你想要的功能，直接交换右侧快捷键即可。也可以用别名 `LogiBack`、`LogiForward`、`LogiGesture`，但 CID 写法最明确。
-
-检测鼠标每个键实际上报的事件：
-
-```powershell
-.\bin\native\MouseLogiProbe.exe
-```
-
-只列出 Raw Input 设备和可识别的鼠标名称/ID：
-
-```powershell
-.\bin\native\MouseLogiProbe.exe --list
-```
-
-带上目标鼠标 ID 调试。退出时会按 Raw Input 实际识别到的鼠标 ID，把本次检测到的标准鼠标事件以注释模板记录到对应配置块；如果按到的不是目标鼠标，会写入实际那只鼠标的配置块：
-
-```powershell
-.\bin\native\MouseLogiProbe.exe --mouse C7284491160D
-```
-
-打开后逐个按鼠标键。`HOOK mouse` 是低级鼠标 Hook 看到的标准事件，`RAW mouse` 是 Raw Input 鼠标事件，`RAW key` 是键盘类事件，`RAW hid` 是消费控制类 HID 事件。按 `Esc` 退出。某个键如果完全没有输出，说明它没有通过标准 Windows 鼠标/键盘事件暴露，通常要走更底层的 HID 解析。
-
-直接读取 Logitech HID input report：
-
-```powershell
-.\bin\native\MouseLogiHidProbe.exe
-```
-
-只列出可见的 Logitech HID interface：
-
-```powershell
-.\bin\native\MouseLogiHidProbe.exe --list
-```
-
-输出中的 `deviceId=...` 就是配置块里的鼠标 ID。
-
-HID++ 调试也可以带目标鼠标 ID。`--divert-watch` 或 `--guide` 退出时会按实际 HID++ 设备 ID，把检测到的 CID 以注释模板记录到对应配置块；如果目标 ID 不在线，会退回当前可识别的 HID++ 鼠标：
-
-```powershell
-.\bin\native\MouseLogiHidProbe.exe --divert-watch --mouse C7284491160D
-.\bin\native\MouseLogiHidProbe.exe --guide --mouse C7284491160D
-```
-
-只读枚举 HID++ feature 和可重编程控制表：
-
-```powershell
-.\bin\native\MouseLogiHidProbe.exe --hidpp-info
-```
-
-临时把可 divert 的鼠标控制项切到 HID++ 通知模式并监听：
-
-```powershell
-.\bin\native\MouseLogiHidProbe.exe --divert-watch
-```
-
-按实际识别到的鼠标型号引导识别 CID：
-
-```powershell
-.\bin\native\MouseLogiHidProbe.exe --guide
-```
-
-`--guide` 会根据当前 HID++ 鼠标的 PID 选择引导步骤，例如 MX Master 3 会使用侧边横向滚轮、后退/前进键、Gesture 键和顶部可选键；MX Master 4 才会包含 Haptic Sense Panel / Actions Ring。每一步按提示先按 `Enter`，再按对应鼠标键；程序会记录第一个 HID++ CID，并把注释模板写入实际鼠标 ID 对应的配置块。
-
-如果确实要跑旧的 MX Master 4 专用顺序，也可以显式使用：
-
-```powershell
-.\bin\native\MouseLogiHidProbe.exe --mx-master-4-guide
-```
-
-这个模式会改变当前连接期间的按钮上报方式；退出时会尝试恢复。如果程序被强制结束后按钮行为异常，关闭鼠标再打开即可恢复。
-
-这个工具会枚举 `VID_046D` 的 HID interface，并尝试直接读取 input report。逐个按侦测不到的键，把新增的 `HID [...] data=...` 输出保存下来，就可以反推 report id 和按钮 bit 位。按 `Esc` 或 `Ctrl+C` 退出。如果没有可读接口，先关闭 Logi Options+ 后再试。
-
-## 使用
-
-下面是带托盘菜单的 .NET Framework 版本，方便调试或手动 Reload 配置；如果你只追求最小资源占用，可以不用它。
-
-构建：
-
-```powershell
-.\build.ps1
-```
-
-运行：
-
-```powershell
-.\bin\MouseLogi.exe
-```
-
-运行后会出现在系统托盘。修改 `.\bin\config.ini` 后，在托盘菜单里点 `Reload Config`。
-
-## 配置格式
-
-每行一个映射：
-
-```ini
+~~~ini
+[global]
 XButton1 = Alt+Left
 XButton2 = Alt+Right
 MButton = Ctrl+W
+XButton1+XButton2 = Win+D
+XButton1.Hold = Win+Shift+S
+XButton2.Double = Ctrl+Shift+T
+XButton1.Left = Ctrl+Shift+Tab
+XButton1.Right = Ctrl+Tab
 WheelLeft = Ctrl+PageUp
 WheelRight = Ctrl+PageDown
-```
 
-常用按钮名：
+[mouse:112233445566]
+CID0053 = RightAlt
+CID0056 = Alt+Right
+CID00C3.Up = Win+Tab
 
-- `XButton1`: 后侧键，通常是 Back
-- `XButton2`: 前侧键，通常是 Forward
-- `MButton`: 中键
-- `WheelLeft` / `WheelRight`: 横向滚轮
-- `WheelUp` / `WheelDown`: 纵向滚轮
-- `CID0053` / `CID0056` / `CID00C3`: Logitech HID++ 特殊按钮
+[app:chrome.exe]
+MButton = Off
+XButton1 = Ctrl+Shift+T
+~~~
 
-常用快捷键写法：
+鼠标 ID 请换成自己的。支持 mouse、device 和 id 前缀。滚轮还支持 WheelUp、WheelDown。移动方向后缀为 Left、Right、Up、Down。Off 仅取消该动作，其他动作单独配置。特殊键别名为 LogiBack、LogiForward 和 LogiGesture，实际 CID 以设备报告为准。
 
-- `Ctrl+C`
-- `Ctrl+Shift+P`
-- `Alt+Left`
-- `Alt+Right`
-- `RightAlt`
-- `RightAlt+E`
-- `Win+Shift+S`
+## 开发和测试
 
-## 限制
+推荐在 Windows x64 上安装 Visual Studio C++ Build Tools 和 Windows SDK。原生程序输出到 bin\native，构建不会覆盖已有配置。
 
-这个程序监听的是 Windows 标准鼠标事件，所以它会对所有鼠标生效，不只限制在 Logitech 鼠标上。
+~~~powershell
+.\build-native.ps1 -Test
+.\bin\native\MouseLogiNative.exe
+.\bin\native\MouseLogiNative.exe --background
+.\bin\native\MouseLogiNative.exe --check
+.\bin\native\MouseLogiNative.exe --quit
+.\bin\native\MouseLogiNative.exe --reset
+~~~
 
-鼠标 ID 配置块用于启动时选择当前 Logitech HID++ 设备的配置；低级鼠标 Hook 本身不带来源设备 ID，所以 `XButton1`、`MButton` 这类标准鼠标事件仍按当前选中的配置全局生效。
+--background 仅启动托盘。--check 不安装 Hook，读取成功并通过校验返回 0，读取失败返回 2，语法错误返回 3。--reset 用于完整重启。常规改动只需要保存配置。
 
-MX 系列的部分特殊键如果没有被 Windows 上报为标准按钮或滚轮事件，这个轻量版本就捕获不到。那种情况需要改成 Raw Input/HID 方式，复杂度会明显高一些。
+测试以模拟输入代替 SendInput，使用临时配置和模拟设备，包含原生窗口保存与删除、配置错误恢复、离线重连及输入分发耗时。建议额外在有鼠标的机器验证睡眠唤醒、两只设备切换、退出恢复、按键响应及电量。持续集成定义见 .github/workflows/windows.yml。
+
+.NET Framework 对照版用 .\build.ps1 -Test 生成 bin\MouseLogi.exe。仅支持标准鼠标按键、全局规则和手动重载，不支持原生版的设备、应用和手势规则。两版请勿同时运行。
+
+## 探测工具
+
+开发版附带两个控制台工具。默认仅输出结果，追加 --save 才会将检测到的按键以注释模板写入同目录 config.ini。写入会检查读取结果、重复项及保存前文件内容。标准探测会在控制台显示设备和键盘事件，检测期间请勿输入隐私信息。Esc 退出。
+
+~~~powershell
+.\bin\native\MouseLogiProbe.exe --list
+.\bin\native\MouseLogiProbe.exe
+.\bin\native\MouseLogiHidProbe.exe --list
+.\bin\native\MouseLogiHidProbe.exe --hidpp-info
+.\bin\native\MouseLogiHidProbe.exe --guide --mouse 112233445566 --save
+.\bin\native\MouseLogiHidProbe.exe --divert-watch
+~~~
+
+普通 HID 监听只打印原始报告。引导和接管模式会按通知类型识别 CID。--mouse 指定的设备不在线时，HID 工具会回退到第一个兼容设备。--mx-master-4-guide 是通用引导的兼容别名。引导和接管模式会临时切换按键上报，请正常退出以便恢复。
+
+协议参考包括 [Solaar 的 HID++ 功能编号](https://github.com/pwr-Solaar/Solaar/blob/master/lib/logitech_receiver/hidpp20_constants.py)和[电量查询方式](https://github.com/pwr-Solaar/Solaar/blob/master/lib/logitech_receiver/hidpp20.py)。Windows 输入和异步读写分别参考 [SendInput](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-sendinput) 与 [Canceling Pending I/O](https://learn.microsoft.com/en-us/windows/win32/fileio/canceling-pending-i-o-operations)。

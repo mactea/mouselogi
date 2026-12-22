@@ -37,7 +37,7 @@ namespace MouseLogi
         private readonly NotifyIcon notifyIcon;
         private readonly MouseHook mouseHook;
         private readonly string configPath;
-        private readonly System.Windows.Forms.Timer memoryTimer;
+
         private ToolStripMenuItem memoryMenuItem;
         private Dictionary<string, Shortcut> mappings = new Dictionary<string, Shortcut>(StringComparer.OrdinalIgnoreCase);
 
@@ -52,10 +52,7 @@ namespace MouseLogi
             notifyIcon.ContextMenuStrip = BuildMenu();
             UpdateMemoryDisplay();
 
-            memoryTimer = new System.Windows.Forms.Timer();
-            memoryTimer.Interval = 5000;
-            memoryTimer.Tick += delegate { UpdateMemoryDisplay(); };
-            memoryTimer.Start();
+            notifyIcon.ContextMenuStrip.Opening += delegate { UpdateMemoryDisplay(); };
 
             mouseHook = new MouseHook(HandleMouseTrigger);
             try
@@ -99,26 +96,43 @@ namespace MouseLogi
             return menu;
         }
 
-        private bool HandleMouseTrigger(string trigger, bool isRelease)
+        private readonly HashSet<string> suppressed = new HashSet<string>();
+        private int vertical, horizontal;
+
+        private bool HandleMouseTrigger(string trigger, bool isRelease, int delta)
         {
+            if (isRelease) return suppressed.Remove(trigger);
             Shortcut shortcut;
-            if (!mappings.TryGetValue(trigger, out shortcut))
+            if (!mappings.TryGetValue(trigger, out shortcut)) return false;
+            if (delta != 0)
             {
-                return false;
+                bool h = trigger == "WheelLeft" || trigger == "WheelRight";
+                int prior = h ? horizontal : vertical;
+                int total = (Math.Sign(prior) == Math.Sign(delta) ? prior : 0) + delta;
+                if (h) horizontal = total % 120;
+                else vertical = total % 120;
+                int steps = Math.Abs(total / 120);
+                for (int i = 0; i < steps; ++i)
+                    if (!ShortcutSender.Send(shortcut)) return i != 0;
+                return true;
             }
-
-            if (!isRelease)
-            {
-                ShortcutSender.Send(shortcut);
-            }
-
+            if (!ShortcutSender.Send(shortcut)) return false;
+            suppressed.Add(trigger);
             return true;
         }
 
         private void LoadConfig(bool quiet)
         {
-            ConfigLoadResult result = ConfigFile.Load(configPath);
-            mappings = result.Mappings;
+            ConfigLoadResult result;
+            try { result = ConfigFile.Load(configPath); }
+            catch (Exception ex) {
+                MessageBox.Show("Cannot read config. " + ex.Message, "MouseLogi");
+                return;
+            }
+            if (quiet || result.Errors.Count == 0) {
+                mappings = result.Mappings;
+                vertical = horizontal = 0;
+            }
 
             if (!quiet)
             {
@@ -127,7 +141,7 @@ namespace MouseLogi
                 string message = "Loaded " + mappings.Count + " mapping(s).";
                 if (result.Errors.Count > 0)
                 {
-                    message += " " + result.Errors.Count + " line(s) skipped.";
+                    message += " " + result.Errors.Count + " error(s), previous config kept.";
                 }
 
                 notifyIcon.ShowBalloonTip(2000, "MouseLogi", message, result.Errors.Count == 0 ? ToolTipIcon.Info : ToolTipIcon.Warning);
@@ -202,12 +216,6 @@ namespace MouseLogi
 
         protected override void ExitThreadCore()
         {
-            if (memoryTimer != null)
-            {
-                memoryTimer.Stop();
-                memoryTimer.Dispose();
-            }
-
             if (mouseHook != null)
             {
                 mouseHook.Dispose();
@@ -380,7 +388,7 @@ XButton2 = Alt+Right
         private readonly LowLevelMouseProc hookProc;
         private IntPtr hookId = IntPtr.Zero;
 
-        public delegate bool TriggerHandler(string trigger, bool isRelease);
+        public delegate bool TriggerHandler(string trigger, bool isRelease, int delta);
 
         public MouseHook(TriggerHandler handler)
         {
@@ -460,7 +468,7 @@ XButton2 = Alt+Right
 
         private IntPtr HookCallback(int nCode, IntPtr wParam, IntPtr lParam)
         {
-            if (nCode >= 0)
+            if (nCode == 0 && wParam.ToInt32() != 0x0200)
             {
                 MSLLHOOKSTRUCT hookStruct = (MSLLHOOKSTRUCT)Marshal.PtrToStructure(lParam, typeof(MSLLHOOKSTRUCT));
                 string trigger;
@@ -469,7 +477,9 @@ XButton2 = Alt+Right
 
                 if (TryGetTrigger(wParam.ToInt32(), hookStruct.mouseData, out trigger, out isRelease, out sendOnlyOnPress))
                 {
-                    bool handled = handler(trigger, isRelease);
+                    int delta = sendOnlyOnPress ? 0 : unchecked((short)(hookStruct.mouseData >> 16));
+                    if (!sendOnlyOnPress && delta == 0) return CallNextHookEx(hookId, nCode, wParam, lParam);
+                    bool handled = handler(trigger, isRelease, delta);
                     if (handled)
                     {
                         return (IntPtr)1;
@@ -511,6 +521,7 @@ XButton2 = Alt+Right
 
             if (message == WM_MOUSEWHEEL)
             {
+                sendOnlyOnPress = false;
                 short delta = unchecked((short)((mouseData >> 16) & 0xffff));
                 trigger = delta > 0 ? "WheelUp" : "WheelDown";
                 return true;
@@ -518,6 +529,7 @@ XButton2 = Alt+Right
 
             if (message == WM_MOUSEHWHEEL)
             {
+                sendOnlyOnPress = false;
                 short delta = unchecked((short)((mouseData >> 16) & 0xffff));
                 trigger = delta > 0 ? "WheelRight" : "WheelLeft";
                 return true;
@@ -761,7 +773,7 @@ XButton2 = Alt+Right
         private const uint KEYEVENTF_KEYUP = 0x0002;
         private const uint KEYEVENTF_EXTENDEDKEY = 0x0001;
 
-        public static void Send(Shortcut shortcut)
+        public static bool Send(Shortcut shortcut)
         {
             List<INPUT> inputs = new List<INPUT>();
 
@@ -787,10 +799,15 @@ XButton2 = Alt+Right
 
             INPUT[] inputArray = inputs.ToArray();
             uint sent = SendInput((uint)inputArray.Length, inputArray, Marshal.SizeOf(typeof(INPUT)));
-            if (sent != inputArray.Length)
+            if (sent == 0) return false;
+            if (sent < inputArray.Length)
             {
-                // There is nowhere useful to surface this from the hook path.
+                int pending = Math.Min((int)sent, inputArray.Length - (int)sent);
+                INPUT[] up = new INPUT[pending];
+                Array.Copy(inputArray, inputArray.Length - pending, up, 0, pending);
+                SendInput((uint)pending, up, Marshal.SizeOf(typeof(INPUT)));
             }
+            return true;
         }
 
         private static void AddKey(List<INPUT> inputs, ushort virtualKey, bool keyUp)
@@ -841,6 +858,16 @@ XButton2 = Alt+Right
         {
             [FieldOffset(0)]
             public KEYBDINPUT ki;
+            [FieldOffset(0)]
+            public MOUSEINPUT mi;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct MOUSEINPUT
+        {
+            public int dx, dy;
+            public uint mouseData, dwFlags, time;
+            public IntPtr dwExtraInfo;
         }
 
         [StructLayout(LayoutKind.Sequential)]

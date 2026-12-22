@@ -1,0 +1,16 @@
+name: Windows
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and test the native mapper and probes
+        shell: pwsh
+        run: .\build-native.ps1 -Test
+      - name: Verify the .NET layouts on x86 and x64
+        shell: pwsh
+        run: .\build.ps1 -Test
