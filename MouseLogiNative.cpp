@@ -6,6 +6,9 @@
 #include <psapi.h>
 #include <hidsdi.h>
 #include <hidpi.h>
+#include <winioctl.h>
+#include <wbemidl.h>
+#include <comdef.h>
 
 #include <algorithm>
 #include <atomic>
@@ -197,6 +200,7 @@ namespace
 
 #include "src/MediaButtons.h"
 #include "src/Settings.h"
+#include "src/Temperature.h"
 #include "src/Tray.h"
 
     std::string ForegroundName()
@@ -377,6 +381,7 @@ int RunMouseLogiNative(HINSTANCE instance)
     bool running=g_hook!=nullptr;
     if (!running) MessageBoxW(nullptr,L"无法启动鼠标按键，请关闭其他实例后重试。",L"MouseLogi",MB_ICONERROR);
     if (running && !HasCommandLineArgument(L"--background") && !resetRequested) OpenSettings();
+    StartTemperatureMonitor();
     while (running) {
         HANDLE waits[]={quitEvent,watcher};
         DWORD count=watcher==INVALID_HANDLE_VALUE ? 1 : 2;
@@ -398,6 +403,7 @@ int RunMouseLogiNative(HINSTANCE instance)
             }
         }
     }
+    StopTemperatureMonitor();
     StopMedia();
     if (g_hook) UnhookWindowsHookEx(g_hook);
     if (g_foreground) UnhookWinEvent(g_foreground);

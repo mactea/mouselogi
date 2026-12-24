@@ -91,3 +91,52 @@ XButton1 = Ctrl+Shift+T
 普通 HID 监听只打印原始报告。引导和接管模式会按通知类型识别 CID。--mouse 指定的设备不在线时，HID 工具会回退到第一个兼容设备。--mx-master-4-guide 是通用引导的兼容别名。引导和接管模式会临时切换按键上报，请正常退出以便恢复。
 
 协议参考包括 [Solaar 的 HID++ 功能编号](https://github.com/pwr-Solaar/Solaar/blob/master/lib/logitech_receiver/hidpp20_constants.py)和[电量查询方式](https://github.com/pwr-Solaar/Solaar/blob/master/lib/logitech_receiver/hidpp20.py)。Windows 输入和异步读写分别参考 [SendInput](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-sendinput) 与 [Canceling Pending I/O](https://learn.microsoft.com/en-us/windows/win32/fileio/canceling-pending-i-o-operations)。
+
+## 托盘与温度监控
+
+native 版本运行时会在系统托盘显示一个状态图标：
+
+- 悬停图标可看到提示气泡，依次显示快捷键状态、内存占用，以及 `CPU GPU SSD` 三项温度（°C）。
+- 右键菜单除了 `Open config` / `Reload shortcuts` / `Exit`，还会以灰显行列出每个温度传感器的详细读数。
+
+温度由一个后台线程每 5 秒刷新一次，与鼠标 Hook 互不阻塞。三类传感器的读取方式：
+
+- **CPU / 系统**：ACPI 热区（WMI `MSAcpi_ThermalZoneTemperature`，固件接口），需要管理员权限。
+- **GPU**：NVIDIA NVML（动态加载 `nvml.dll`），无需管理员权限；非 NVIDIA 显卡则不显示该项。
+- **SSD**：NVMe 健康日志（`DeviceIoControl` + `IOCTL_STORAGE_QUERY_PROPERTY`），需要管理员权限。
+
+这条路径完全不依赖会被内存完整性（HVCI / 内核隔离）拦截的 WinRing0 内核驱动。受同样限制，逐核 CPU 温度（需 MSR / Ring0）在本机不可用，只能拿到 ACPI 热区的聚合温度；电池温度本机固件未暴露，无法读取。
+
+## 开机自启
+
+由于 native 版本现在需要管理员权限，普通的注册表 Run 键自启会在每次登录弹 UAC。仓库提供了 `install-autostart.ps1`，改用“最高权限 + 登录触发”的计划任务，让程序在登录时静默以管理员权限启动，不再弹 UAC，并会清理掉会弹 UAC 的旧 Run 键自启项：
+
+```powershell
+.\install-autostart.ps1
+```
+
+脚本会在需要时自动请求一次管理员权限。移除自启：
+
+```powershell
+.\install-autostart.ps1 -Uninstall
+```
+
+## 查看鼠标 ID
+
+列出 Raw Input 设备：
+
+```powershell
+.\bin\native\MouseLogiProbe.exe --list
+```
+
+列出 Logitech HID 接口：
+
+```powershell
+.\bin\native\MouseLogiHidProbe.exe --list
+```
+
+输出里的 `deviceId=...` 就是配置块里使用的鼠标 ID，例如：
+
+```text
+deviceId=C7284491160D
+```

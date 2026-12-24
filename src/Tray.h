@@ -194,6 +194,8 @@
     {
         auto tip=L"MouseLogi  ·  "+BuildTrayStatusText();
         for (auto& d:g_status.devices) if (!d.battery.empty()) tip+=L"  ·  "+d.battery;
+        std::lock_guard<std::mutex> lock(g_temperatureMutex);
+        if (!g_temperatureShort.empty()) tip+=L"   "+g_temperatureShort;
         return tip;
     }
     void FillTrayData(NOTIFYICONDATAW* data, HWND hwnd)
@@ -305,6 +307,42 @@
         g_trayWarning=warning;
         if (g_trayWindow && !AddTrayIcon(g_trayWindow)) SetTimer(g_trayWindow,kRetryTray,5000,nullptr);
     }
+    void CopyMouseIdToClipboard()
+    {
+        if (g_status.primary.empty())
+        {
+            return;
+        }
+
+        std::wstring id(g_status.primary.begin(), g_status.primary.end());
+        if (!OpenClipboard(g_trayWindow))
+        {
+            return;
+        }
+
+        EmptyClipboard();
+        SIZE_T bytes = (id.size() + 1) * sizeof(wchar_t);
+        HGLOBAL handle = GlobalAlloc(GMEM_MOVEABLE, bytes);
+        if (handle != NULL)
+        {
+            void* buffer = GlobalLock(handle);
+            if (buffer != NULL)
+            {
+                CopyMemory(buffer, id.c_str(), bytes);
+                GlobalUnlock(handle);
+                if (SetClipboardData(CF_UNICODETEXT, handle) == NULL)
+                {
+                    GlobalFree(handle);
+                }
+            }
+            else
+            {
+                GlobalFree(handle);
+            }
+        }
+        CloseClipboard();
+    }
+
     void ShowTrayMenu(HWND hwnd)
     {
         POINT cursor = {};
@@ -330,7 +368,12 @@
         AppendMenuW(menu,MF_SEPARATOR,0,nullptr);
         AppendMenuW(menu,MF_STRING,kTrayMenuOpenConfig,L"打开配置文件");
         AppendMenuW(menu,MF_STRING,kTrayMenuReset,L"重新载入设置");
+        if (!g_status.primary.empty()) AppendMenuW(menu,MF_STRING,1005,(L"复制鼠标 ID  "+Wide(g_status.primary)).c_str());
         AppendMenuW(menu,MF_GRAYED,0,BuildTrayMemoryText().c_str());
+        {
+            std::lock_guard<std::mutex> lock(g_temperatureMutex);
+            for (const auto& line:g_temperatureLines) AppendMenuW(menu,MF_GRAYED,0,line.c_str());
+        }
         AppendMenuW(menu,MF_SEPARATOR,0,nullptr);
         AppendMenuW(menu,MF_STRING,kTrayMenuExit,L"退出");
 
@@ -388,6 +431,7 @@
 
         switch (message)
         {
+            case WM_APP+19: AddTrayIcon(hwnd); return 0;
             case kAppChange:
                 UpdateApp();
                 return 0;
@@ -449,6 +493,7 @@
             case WM_COMMAND:
                 switch (LOWORD(wParam))
                 {
+                    case 1005: CopyMouseIdToClipboard(); return 0;
                     case kSettings: OpenSettings(); return 0;
                     case kBattery:
                         OpenSettings();

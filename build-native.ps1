@@ -47,10 +47,10 @@ if errorlevel 1 exit /b 1
 cd /d "%ML_ROOT%"
 if errorlevel 1 exit /b 1
 set "FLAGS=/nologo /std:c++17 /utf-8 /O2 /MT /EHsc /W4 /DUNICODE /D_UNICODE"
-set "LIBS=user32.lib kernel32.lib shell32.lib gdi32.lib hid.lib setupapi.lib psapi.lib advapi32.lib"
+set "LIBS=user32.lib kernel32.lib shell32.lib gdi32.lib hid.lib setupapi.lib psapi.lib advapi32.lib ole32.lib oleaut32.lib wbemuuid.lib"
 rc.exe /nologo /fo "%ML_OUT%\MouseLogi.res" assets\MouseLogi.rc
 if errorlevel 1 exit /b 1
-cl.exe %FLAGS% /Fo"%ML_OUT%\MouseLogiNative.obj" /Fe"%ML_OUT%\MouseLogiNative.exe" MouseLogiNative.cpp "%ML_OUT%\MouseLogi.res" %LIBS% /link /SUBSYSTEM:WINDOWS /OPT:REF /OPT:ICF
+cl.exe %FLAGS% /Fo"%ML_OUT%\MouseLogiNative.obj" /Fe"%ML_OUT%\MouseLogiNative.exe" MouseLogiNative.cpp "%ML_OUT%\MouseLogi.res" %LIBS% /link /SUBSYSTEM:WINDOWS /OPT:REF /OPT:ICF /MANIFEST:EMBED /MANIFESTUAC:"level='requireAdministrator' uiAccess='false'"
 if errorlevel 1 exit /b 1
 cl.exe %FLAGS% /Fo"%ML_OUT%\MouseLogiProbe.obj" /Fe"%ML_OUT%\MouseLogiProbe.exe" MouseLogiProbe.cpp user32.lib kernel32.lib /link /SUBSYSTEM:CONSOLE /OPT:REF /OPT:ICF
 if errorlevel 1 exit /b 1
