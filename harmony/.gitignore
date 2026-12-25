@@ -1,0 +1,11 @@
+local.properties
+.idea/
+.hvigor/
+**/build/
+**/oh_modules/
+*.p12
+*.cer
+*.p7b
+*.csr
+*.jks
+signingConfig/
