@@ -33,7 +33,8 @@
     // SendInput can accept only a prefix. Release precisely the keys left down by it.
     bool SendShortcut(const Shortcut& shortcut)
     {
-        if (shortcut.inputs.empty()) return false;
+        if (shortcut.toggleNotes) return PostMessageW(g_trayWindow,WM_COMMAND,kToggleNotes,0)!=FALSE;
+        if (shortcut.empty()) return false;
         UINT count=static_cast<UINT>(shortcut.inputs.size());
         auto data=const_cast<INPUT*>(shortcut.inputs.data());
         UINT sent=SendInput(count,data,sizeof(INPUT));
@@ -96,13 +97,13 @@
                 continue;
             }
             ULONGLONG due=press.due;
-            if (!due && !press.handled && !(*b)[Hold].inputs.empty()) {
+            if (!due && !press.handled && !(*b)[Hold].empty()) {
                 due=press.start+500;
                 if (now>=due) {
                     POINT current{};
                     GetCursorPos(&current);
                     auto dir=Direction(press.origin,current);
-                    if (dir==Tap || (*b)[dir].inputs.empty()) {
+                    if (dir==Tap || (*b)[dir].empty()) {
                         SendShortcut((*b)[Hold]);
                         press.handled=true;
                     }
@@ -137,7 +138,7 @@
         auto* bindings=Lookup(key);
         if (!bindings) return pairEnabled;
         auto& b=*bindings;
-        bool delayed=pairEnabled || std::any_of(b.begin()+1,b.end(),[](const Shortcut& s){return !s.inputs.empty();});
+        bool delayed=pairEnabled || std::any_of(b.begin()+1,b.end(),[](const Shortcut& s){return !s.empty();});
         if (!delayed) return up || SendShortcut(b[Tap]);
         auto now=GetTickCount64();
         auto it=g_pending.find(key);
@@ -149,10 +150,10 @@
             auto& press=it->second;
             auto dir=Direction(press.origin,pt);
             if (!press.handled) {
-                if (dir!=Tap && !b[dir].inputs.empty()) SendShortcut(b[dir]);
-                else if (now-press.start>=500 && !b[Hold].inputs.empty()) SendShortcut(b[Hold]);
+                if (dir!=Tap && !b[dir].empty()) SendShortcut(b[dir]);
+                else if (now-press.start>=500 && !b[Hold].empty()) SendShortcut(b[Hold]);
                 else if (press.second) SendShortcut(b[DoubleTap]);
-                else if (!b[DoubleTap].inputs.empty()) press.due=now+300;
+                else if (!b[DoubleTap].empty()) press.due=now+300;
                 else SendShortcut(b[Tap]);
             }
             if (!press.due) g_pending.erase(it);

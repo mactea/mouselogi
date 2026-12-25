@@ -48,6 +48,7 @@ namespace
     const UINT kTrayMenuOpenConfig = 1001;
     const UINT kTrayMenuReset = 1002;
     const UINT kTrayMenuExit = 1003;
+    const UINT kOpenNotes = 1115, kToggleNotes = 1116;
     const DWORD kTrayMenuDebounceMs = 300;
 
     std::wstring g_configPath;
@@ -122,6 +123,33 @@ namespace
             return L".";
         }
         return dir.substr(0, slash);
+    }
+
+    void OpenNotes(bool toggle)
+    {
+        if (HWND notes = FindWindowW(L"MouseLogi.Notes", nullptr)) {
+            PostMessageW(notes, WM_APP + 1, toggle, 0);
+            return;
+        }
+        // The mapper runs elevated. Start the editor as the interactive desktop user.
+        auto path = GetExeDirectory() + L"\\MouseLogiNotes.exe";
+        DWORD pid = 0;
+        GetWindowThreadProcessId(GetShellWindow(), &pid);
+        HANDLE shell = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+        HANDLE token = nullptr;
+        STARTUPINFOW startup{};
+        startup.cb = sizeof(startup);
+        PROCESS_INFORMATION process{};
+        bool started = shell && OpenProcessToken(shell, TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_ASSIGN_PRIMARY, &token)
+            && CreateProcessWithTokenW(token, 0, path.c_str(), nullptr, 0, nullptr, nullptr, &startup, &process);
+        if (token) CloseHandle(token);
+        if (shell) CloseHandle(shell);
+        if (started) {
+            CloseHandle(process.hThread);
+            CloseHandle(process.hProcess);
+        } else {
+            MessageBoxW(g_trayWindow,L"无法启动云写字板。请从程序目录运行 MouseLogiNotes.exe。",L"MouseLogi",MB_ICONERROR);
+        }
     }
 
     std::wstring GetExePath()

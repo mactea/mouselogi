@@ -126,6 +126,21 @@ int main()
     MediaChange(source,3,{0xcd});
     MediaChange(source,3,{});
     assert(captured.size()==4 && captured[1].ki.wVk=='P');
+    Config wheels;
+    assert(ParseConfig("[mouse:112233AABBCC]\nMedia00E9=WheelRight\nMedia00EA=WheelLeft\nMedia00CD=WheelUp\nMedia00B5=WheelDown\n",wheels,error));
+    g_devices[source.token]=wheels.For(id,"");
+    captured.clear();
+    for (USAGE key:std::initializer_list<USAGE>{0xe9,0xea,0xcd,0xb5}) {
+        MediaChange(source,6,{key});
+        MediaChange(source,6,{});
+    }
+    assert(captured.size()==4);
+    for (int i=0;i<4;++i) {
+        assert(captured[i].type==INPUT_MOUSE);
+        assert(captured[i].mi.dwFlags==static_cast<DWORD>(i<2?MOUSEEVENTF_HWHEEL:MOUSEEVENTF_WHEEL));
+        assert(static_cast<LONG>(captured[i].mi.mouseData)==(i%2?-WHEEL_DELTA:WHEEL_DELTA));
+    }
+    assert(!ParseConfig("Media00E9=Ctrl+WheelRight",wheels,error));
     g_devices.clear();
     puts("PASS USB/Bluetooth IDs, generic HID isolation, HID++ merge, scoped consumer keys and deduplication");
 
@@ -158,6 +173,13 @@ int main()
 
     g_trayWindow=CreateTrayWindow(GetModuleHandleW(nullptr));
     assert(g_trayWindow);
+    Config notesConfig;
+    assert(ParseConfig("MButton.Double=ToggleNotes\n",notesConfig,error));
+    auto notesAction=notesConfig.For("","").at(TriggerMButton)[DoubleTap];
+    assert(notesAction.toggleNotes && SendShortcut(notesAction));
+    MSG notesMessage{};
+    assert(PeekMessageW(&notesMessage,g_trayWindow,WM_COMMAND,WM_COMMAND,PM_REMOVE));
+    assert(notesMessage.wParam==kToggleNotes);
     g_errorPosted=false;
     ReloadConfig(true);
     assert(g_standard.size()==2);

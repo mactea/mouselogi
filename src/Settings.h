@@ -10,7 +10,7 @@
         L"后退    Alt+Left",L"前进    Alt+Right",L"复制    Ctrl+C",L"粘贴    Ctrl+V",L"关闭标签页    Ctrl+W",
         L"撤销    Ctrl+Z",L"截图    Win+Shift+S",L"显示桌面    Win+D",L"切换窗口    Alt+Tab",
         L"重新打开标签页    Ctrl+Shift+T",L"保存    Ctrl+S",L"全选    Ctrl+A",L"任务视图    Win+Tab",
-        L"上一个标签页    Ctrl+Shift+Tab",L"下一个标签页    Ctrl+Tab",L"恢复原按键    Off"
+        L"上一个标签页    Ctrl+Shift+Tab",L"下一个标签页    Ctrl+Tab",L"云写字板    ToggleNotes",L"恢复原按键    Off"
     };
     std::wstring Wide(const std::string& s)
     {

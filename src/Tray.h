@@ -361,6 +361,7 @@
         }
         AppendMenuW(menu,MF_SEPARATOR,0,nullptr);
         AppendMenuW(menu,MF_STRING,kSettings,L"鼠标设置…");
+        AppendMenuW(menu,MF_STRING,kOpenNotes,L"云写字板…");
         SetMenuDefaultItem(menu,kSettings,FALSE);
         AppendMenuW(menu,MF_STRING,kPause,g_paused?L"恢复快捷键":L"暂停快捷键");
         AppendMenuW(menu,MF_STRING | (StartsAtLogin()?MF_CHECKED:0),kStartup,L"开机自动启动");
@@ -495,6 +496,10 @@
                 {
                     case 1005: CopyMouseIdToClipboard(); return 0;
                     case kSettings: OpenSettings(); return 0;
+                    case kOpenNotes:
+                    case kToggleNotes:
+                        OpenNotes(LOWORD(wParam)==kToggleNotes);
+                        return 0;
                     case kBattery:
                         OpenSettings();
                         if (g_settings) SendMessageW(g_settings,WM_COMMAND,ID_DISCOVER,0);

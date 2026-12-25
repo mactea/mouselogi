@@ -19,6 +19,8 @@
         std::vector<WORD> keys;
         std::vector<INPUT> inputs;
         std::string label;
+        bool toggleNotes = false;
+        bool empty() const { return !toggleNotes && inputs.empty(); }
     };
     std::string Trim(const std::string& value)
     {
@@ -474,6 +476,27 @@
     bool TryParseShortcut(const std::string& text, Shortcut* shortcut)
     {
         Shortcut parsed;
+        if (NormalizeToken(text) == "TOGGLENOTES")
+        {
+            parsed.label = "ToggleNotes";
+            parsed.toggleNotes = true;
+            *shortcut = std::move(parsed);
+            return true;
+        }
+        Trigger wheel;
+        if (TryParseTrigger(text, &wheel) && wheel >= TriggerWheelUp && wheel <= TriggerWheelRight)
+        {
+            const bool positive = wheel == TriggerWheelUp || wheel == TriggerWheelRight;
+            INPUT input = {};
+            input.type = INPUT_MOUSE;
+            input.mi.dwFlags = wheel <= TriggerWheelDown ? MOUSEEVENTF_WHEEL : MOUSEEVENTF_HWHEEL;
+            input.mi.mouseData = static_cast<DWORD>(positive ? WHEEL_DELTA : -WHEEL_DELTA);
+            parsed.inputs.push_back(input);
+            parsed.label = Trim(text);
+            *shortcut = std::move(parsed);
+            return true;
+        }
+
         std::vector<std::string> parts = SplitShortcut(text);
 
         for (size_t i = 0; i < parts.size(); ++i)
@@ -548,7 +571,7 @@
                 }
             }
             for (auto it=result.begin(); it!=result.end();) {
-                if (std::none_of(it->second.begin(),it->second.end(),[](const Shortcut& s){return !s.inputs.empty();}))
+                if (std::none_of(it->second.begin(),it->second.end(),[](const Shortcut& s){return !s.empty();}))
                     it=result.erase(it);
                 else ++it;
             }
