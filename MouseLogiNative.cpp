@@ -9,6 +9,10 @@
 #include <winioctl.h>
 #include <wbemidl.h>
 #include <comdef.h>
+#include <shlobj.h>
+#include <shldisp.h>
+#include <exdisp.h>
+#include <wrl/client.h>
 
 #include <algorithm>
 #include <atomic>
@@ -125,16 +129,62 @@ namespace
         return dir.substr(0, slash);
     }
 
-    void OpenNotes(bool toggle)
+    void AppendLog(const std::string& message);
+
+    // Ask the desktop Explorer instance to launch Notes at the user's normal
+    // integrity level. Creating Shell.Application directly would inherit ours.
+    HRESULT LaunchFromDesktop(const std::wstring& path)
     {
-        if (HWND notes = FindWindowW(L"MouseLogi.Notes", nullptr)) {
-            PostMessageW(notes, WM_APP + 1, toggle, 0);
-            return;
+        using Microsoft::WRL::ComPtr;
+        ComPtr<IShellWindows> windows;
+        HRESULT hr = CoCreateInstance(CLSID_ShellWindows, nullptr, CLSCTX_LOCAL_SERVER, IID_PPV_ARGS(&windows));
+        if (FAILED(hr)) return hr;
+        VARIANT empty{}, location{};
+        location.vt = VT_I4;
+        location.lVal = CSIDL_DESKTOP;
+        long hwnd = 0;
+        ComPtr<IDispatch> desktop;
+        hr = windows->FindWindowSW(&location, &empty, SWC_DESKTOP, &hwnd, SWFO_NEEDDISPATCH, &desktop);
+        if (FAILED(hr) || !desktop) return FAILED(hr) ? hr : E_NOINTERFACE;
+        ComPtr<IServiceProvider> services;
+        if (FAILED(hr = desktop.As(&services))) return hr;
+        ComPtr<IShellBrowser> browser;
+        hr = services->QueryService(SID_STopLevelBrowser, IID_PPV_ARGS(&browser));
+        if (FAILED(hr)) return hr;
+        ComPtr<IShellView> view;
+        if (FAILED(hr = browser->QueryActiveShellView(&view))) return hr;
+        ComPtr<IDispatch> background;
+        hr = view->GetItemObject(SVGIO_BACKGROUND, IID_PPV_ARGS(&background));
+        if (FAILED(hr)) return hr;
+        ComPtr<IShellFolderViewDual> folder;
+        if (FAILED(hr = background.As(&folder))) return hr;
+        ComPtr<IDispatch> application;
+        if (FAILED(hr = folder->get_Application(&application))) return hr;
+        ComPtr<IShellDispatch2> shell;
+        if (FAILED(hr = application.As(&shell))) return hr;
+        BSTR file = SysAllocString(path.c_str());
+        if (!file) return E_OUTOFMEMORY;
+        hr = shell->ShellExecute(file, empty, empty, empty, empty);
+        SysFreeString(file);
+        return hr;
+    }
+
+    DWORD LaunchNotes(const std::wstring& path)
+    {
+        DWORD attributes = GetFileAttributesW(path.c_str());
+        if (attributes == INVALID_FILE_ATTRIBUTES) return GetLastError();
+        if (attributes & FILE_ATTRIBUTE_DIRECTORY) return ERROR_DIRECTORY;
+
+        HRESULT hr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+        if (SUCCEEDED(hr)) {
+            hr = LaunchFromDesktop(path);
+            CoUninitialize();
+            if (hr == S_OK) return ERROR_SUCCESS;
         }
-        // The mapper runs elevated. Start the editor as the interactive desktop user.
-        auto path = GetExeDirectory() + L"\\MouseLogiNotes.exe";
+        AppendLog("Notes: Explorer launch failed, HRESULT=" + std::to_string(hr));
+        // Fallback for shells without desktop automation. Never run the editor as admin.
         DWORD pid = 0;
-        GetWindowThreadProcessId(GetShellWindow(), &pid);
+        if (!GetWindowThreadProcessId(GetShellWindow(), &pid)) return ERROR_INVALID_WINDOW_HANDLE;
         HANDLE shell = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
         HANDLE token = nullptr;
         STARTUPINFOW startup{};
@@ -142,14 +192,30 @@ namespace
         PROCESS_INFORMATION process{};
         bool started = shell && OpenProcessToken(shell, TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_ASSIGN_PRIMARY, &token)
             && CreateProcessWithTokenW(token, 0, path.c_str(), nullptr, 0, nullptr, nullptr, &startup, &process);
+        DWORD error = started ? ERROR_SUCCESS : GetLastError();
         if (token) CloseHandle(token);
         if (shell) CloseHandle(shell);
         if (started) {
             CloseHandle(process.hThread);
             CloseHandle(process.hProcess);
-        } else {
-            MessageBoxW(g_trayWindow,L"无法启动云写字板。请从程序目录运行 MouseLogiNotes.exe。",L"MouseLogi",MB_ICONERROR);
         }
+        return error;
+    }
+
+    void OpenNotes(bool toggle)
+    {
+        if (HWND notes = FindWindowW(L"MouseLogi.Notes", nullptr)) {
+            if (PostMessageW(notes, WM_APP + 1, toggle, 0)) return;
+        }
+        auto path = GetExeDirectory() + L"\\MouseLogiNotes.exe";
+        DWORD error = LaunchNotes(path);
+        if (!error) return;
+        AppendLog("Notes: launch failed, Win32=" + std::to_string(error));
+        wchar_t reason[512]{};
+        FormatMessageW(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, nullptr,
+                       error, 0, reason, ARRAYSIZE(reason), nullptr);
+        auto message = L"无法启动云写字板（错误 " + std::to_wstring(error) + L"）\n" + reason + L"\n" + path;
+        MessageBoxW(g_trayWindow, message.c_str(), L"MouseLogi", MB_ICONERROR);
     }
 
     std::wstring GetExePath()

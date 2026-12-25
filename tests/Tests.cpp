@@ -47,6 +47,8 @@ static bool WaitStatus(DeviceManager& manager, const std::string& id)
 int main()
 {
     setvbuf(stdout,nullptr,_IONBF,0);
+    assert(LaunchNotes(GetExeDirectory() + L"\\missing-notes-test.invalid") == ERROR_FILE_NOT_FOUND);
+    assert(LaunchNotes(GetExeDirectory()) == ERROR_DIRECTORY);
     static_assert(sizeof(INPUT)==(sizeof(void*)==8?40:28));
     Config config;
     std::wstring error;
