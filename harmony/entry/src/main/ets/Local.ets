@@ -2,6 +2,7 @@ import { fileIo as fs } from '@kit.CoreFileKit'
 import { util } from '@kit.ArkTS'
 import { Note, manifest, check, checkText } from './Book'
 import { bytes } from './Cos'
+import { decodeConfig, defaults, MouseConfig } from './Mouse'
 
 export function uuid(): string {
   return util.generateRandomUUID(true).toLowerCase().replace(/-/g, '')
@@ -28,7 +29,15 @@ export function read(path: string): Library {
 
 export function write(path: string, device: string, notes: Note[]): void {
   const library: Library = { device, notes }
-  const data = bytes(JSON.stringify(library))
+  writeJson(path, JSON.stringify(library))
+}
+
+export function readMouse(path: string): MouseConfig {
+  return fs.accessSync(path) ? decodeConfig(fs.readTextSync(path)) : defaults()
+}
+
+export function writeJson(path: string, json: string): void {
+  const data = bytes(json)
   const file = fs.openSync(path + '.tmp', fs.OpenMode.CREATE | fs.OpenMode.WRITE_ONLY | fs.OpenMode.TRUNC)
   try {
     check(fs.writeSync(file.fd, data.buffer as ArrayBuffer) === data.byteLength)

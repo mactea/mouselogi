@@ -1,10 +1,17 @@
 import { Note, Sync, edit, manifest } from '../Book'
 import { account, Config, Cos, saveAccount } from '../Cos'
-import { read, write, uuid } from '../Local'
+import { read, write, uuid, readMouse, writeJson } from '../Local'
+import { MouseConfig, MouseMapper, defaults, tabTarget } from '../Mouse'
+import { MouseSettings } from './MouseSettings'
 
 @Entry
 @Component
 struct Index {
+  @State mouseOpen: boolean = false
+  @State font: number = 16
+  private mousePath: string = ''
+  private mouseConfig: MouseConfig = defaults()
+  private mapper: MouseMapper = new MouseMapper((action: number) => { this.runMouseAction(action) })
   @State notes: Note[] = []
   @State selected: string = ''
   @State title: string = ''
@@ -17,7 +24,7 @@ struct Index {
   @State region: string = ''
   @State access: string = ''
   @State secret: string = ''
-  @State enabled: boolean = false
+  @State syncEnabled: boolean = false
   @StorageProp('foreground') @Watch('lifecycle') foreground: boolean = true
   private path: string = ''
   private device: string = ''
@@ -50,6 +57,13 @@ struct Index {
     } catch {
       this.status = '未能读取云配置，当前仅保存在本机'
     }
+    this.mousePath = getContext(this).filesDir + '/mouse.json'
+    try {
+      this.mouseConfig = readMouse(this.mousePath)
+    } catch {
+      this.mouseConfig.active = false
+      this.status = '鼠标设置读取失败，映射已暂停'
+    }
     this.ready = true
     this.lifecycle()
   }
@@ -58,6 +72,7 @@ struct Index {
     clearInterval(this.poll)
     if (!this.ready) return
     if (!this.foreground) {
+      this.mapper.reset()
       this.flush()
       return
     }
@@ -66,12 +81,14 @@ struct Index {
   }
 
   aboutToDisappear(): void {
+    this.mapper.reset()
     clearInterval(this.poll)
     this.revision++
     this.flush()
   }
 
   private select(id: string): void {
+    this.mapper.reset()
     if (!this.flush()) return
     const n = this.notes.find(item => item.id === id && item.title.length > 0) ||
       this.notes.find(item => item.title.length > 0)
@@ -121,7 +138,7 @@ struct Index {
     }
   }
 
-  private create(): void {
+  private createNote(): void {
     if (!this.flush()) return
     const blank: Note = { id: uuid(), version: '', clock: {}, title: '', text: '' }
     const n = edit(blank, this.device, uuid(), '笔记 ' + (this.notes.length + 1), '')
@@ -132,6 +149,7 @@ struct Index {
   }
 
   private remove(): void {
+    this.mapper.reset()
     const id = this.selected
     AlertDialog.show({
       title: '删除这篇笔记？',
@@ -166,12 +184,13 @@ struct Index {
   }
 
   private configure(): void {
+    this.mapper.reset()
     if (!this.flush()) return
     this.bucket = this.config?.bucket || ''
     this.region = this.config?.region || ''
     this.access = this.config?.access || ''
     this.secret = ''
-    this.enabled = this.config?.enabled ?? true
+    this.syncEnabled = this.config?.enabled ?? true
     this.settings = true
     this.status = '启用后，本机笔记将与所填存储桶合并'
   }
@@ -181,7 +200,7 @@ struct Index {
     try {
       const cfg: Config = {
         bucket: this.bucket.trim(), region: this.region.trim(), access: this.access.trim(),
-        secret: this.secret.trim() || this.config?.secret || '', enabled: this.enabled
+        secret: this.secret.trim() || this.config?.secret || '', enabled: this.syncEnabled
       }
       let remote: Cos | undefined = undefined
       if (cfg.enabled) {
@@ -225,8 +244,8 @@ struct Index {
         Text('腾讯云 COS').fontSize(22)
         Row({ space: 12 }) {
           Text('云同步')
-          Toggle({ type: ToggleType.Switch, isOn: this.enabled })
-            .onChange((v: boolean) => { this.enabled = v })
+          Toggle({ type: ToggleType.Switch, isOn: this.syncEnabled })
+            .onChange((v: boolean) => { this.syncEnabled = v })
         }
         TextInput({ text: this.bucket, placeholder: '存储桶名称，含 APPID' })
           .onChange((v: string) => { this.bucket = v })
@@ -243,19 +262,64 @@ struct Index {
             this.settings = false
             this.status = this.remote ? '待同步' : '本地模式'
           })
-          Button(this.enabled ? '测试并同步' : '保存').onClick(() => { this.apply() })
+          Button(this.syncEnabled ? '测试并同步' : '保存').onClick(() => { this.apply() })
         }
       }.enabled(!this.busy)
     }.layoutWeight(1)
   }
 
+  private runMouseAction(action: number): void {
+    if (!this.ready || !this.foreground || this.settings || this.mouseOpen || !this.mouseConfig.active) return
+    if (action === 3) {
+      this.createNote()
+    } else if (action === 4) {
+      if (this.flush()) this.refresh()
+    } else if (action >= 7) {
+      this.font = action === 9 ? 16 : Math.min(36, Math.max(12, this.font + (action === 7 ? 2 : -2)))
+    } else {
+      const ids = this.notes.filter(n => n.title.length > 0).map(n => n.id)
+      const target = tabTarget(ids, this.selected, action)
+      if (target && target !== this.selected) this.select(target)
+    }
+  }
+
+  private handleMouse(e: MouseEvent): void {
+    if (!this.ready || this.settings || this.mouseOpen || !this.foreground) return
+    if (e.action === MouseAction.Press) {
+      this.mapper.press(this.mouseConfig, e.deviceId, e.button, e.windowX, e.windowY, Date.now())
+    } else if (e.action === MouseAction.Release) {
+      this.mapper.release(this.mouseConfig, e.deviceId, e.button, e.windowX, e.windowY, Date.now())
+    }
+  }
+
+  private openMouse(): void {
+    if (!this.flush()) return
+    this.mapper.reset()
+    this.mouseOpen = true
+  }
+
+  private saveMouse(next: MouseConfig): void {
+    writeJson(this.mousePath, JSON.stringify(next))
+    this.mouseConfig = next
+  }
+
   build() {
     Column({ space: 8 }) {
-      if (this.settings) {
+      if (this.mouseOpen) {
+        MouseSettings({
+          initial: this.mouseConfig,
+          persistConfig: (next: MouseConfig) => { this.saveMouse(next) },
+          closePanel: () => { this.mouseOpen = false }
+        }).layoutWeight(1)
+      } else if (this.settings) {
         this.options()
       } else {
         Row({ space: 8 }) {
-          Button('新建').enabled(this.ready).onClick(() => { this.create() })
+          Button('新建').enabled(this.ready).onClick(() => { this.createNote() })
+            .keyboardShortcut('N', [ModifierKey.CTRL], () => {
+              if (this.ready) this.createNote()
+            })
+          Button('鼠标').enabled(this.ready).onClick(() => { this.openMouse() })
           Blank()
           Button(this.busy ? '同步中' : '云设置').enabled(this.ready && !this.busy)
             .onClick(() => { this.configure() })
@@ -279,7 +343,10 @@ struct Index {
             Button('删除').onClick(() => { this.remove() })
           }
           TextArea({ text: this.draft, placeholder: '开始输入' })
-            .layoutWeight(1).width('100%').fontSize(16).lineHeight(22)
+            .keyboardShortcut('S', [ModifierKey.CTRL], () => {
+              if (this.flush()) this.refresh()
+            })
+            .layoutWeight(1).width('100%').fontSize(this.font).lineHeight(this.font + 6)
             .backgroundColor(Color.Transparent)
             .onChange((v: string) => { this.draft = v; this.changed() })
         } else {
@@ -288,5 +355,9 @@ struct Index {
         Text(this.status).fontSize(13)
       }
     }.padding(12).width('100%').height('100%')
+      .onMouse((e: MouseEvent) => { this.handleMouse(e) })
+      .onHover((inside: boolean) => {
+        if (!inside) this.mapper.reset()
+      })
   }
 }

@@ -40,7 +40,7 @@ export async function account(): Promise<Config | undefined> {
     return JSON.parse(util.TextDecoder.create('utf-8').decodeToString(raw)) as Config
   } catch (err) {
     if ((err as BusinessError).code === 24000002) return undefined
-    throw err
+    throw new Error("Asset query failed")
   }
 }
 
