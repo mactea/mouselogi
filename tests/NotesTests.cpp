@@ -154,6 +154,26 @@ static void TestLocal()
     assert(FinishSave() && dirty && Text(editor)==L"更新后的正文");
     assert(store.book.at(id).text=="后台保存中的版本");
     assert(dirty && Save());
+    auto pump=[](DWORD duration,bool untilSaved) {
+        int timers=0;
+        auto until=GetTickCount64()+duration;
+        while (GetTickCount64()<until && !(untilSaved && !dirty && !localSave)) {
+            MSG msg;
+            while (PeekMessageW(&msg,nullptr,0,0,PM_REMOVE)) {
+                if (msg.hwnd==window && msg.message==WM_TIMER) ++timers;
+                DispatchMessageW(&msg);
+            }
+            Sleep(5);
+        }
+        return timers;
+    };
+    SetWindowTextW(editor,L"定时保存");
+    pump(5000,true);
+    assert(!dirty && !localSave && store.book.at(id).text=="定时保存");
+    pump(300,false);
+    assert(pump(600,false)==0); // Nothing to do, so no wakeups.
+    SetWindowTextW(editor,L"更新后的正文");
+    assert(Save());
     string other=NewId();
     auto next=store.book;
     Edit(next[other],store.device,"第二篇","new");

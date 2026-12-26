@@ -44,6 +44,20 @@ static bool WaitStatus(DeviceManager& manager, const std::string& id)
     return false;
 }
 
+// The caller never pumps messages here, so this also proves that a busy UI thread
+// does not hold up button handling.
+static bool WaitCaptured(size_t count)
+{
+    auto read=[] {
+        std::lock_guard<std::recursive_mutex> lock(g_inputMutex);
+        return captured.size();
+    };
+    auto until=GetTickCount64()+3000;
+    while (read()<count && GetTickCount64()<until) Sleep(5);
+    Sleep(50); // Let any unexpected extra input arrive.
+    return read()==count;
+}
+
 int main()
 {
     setvbuf(stdout,nullptr,_IONBF,0);
@@ -124,10 +138,11 @@ int main()
     source.token=mediaToken;
     g_devices[source.token]=config.For(id,"");
     captured.clear();
+    assert(StartInput(GetModuleHandleW(nullptr)) && g_inputWindow.load() && g_hook);
     MediaChange(source,3,{0xcd});
     MediaChange(source,3,{0xcd});
     MediaChange(source,3,{});
-    assert(captured.size()==4 && captured[1].ki.wVk=='P');
+    assert(WaitCaptured(4) && captured[1].ki.wVk=='P');
     Config wheels;
     assert(ParseConfig("[mouse:112233AABBCC]\nMedia00E9=WheelRight\nMedia00EA=WheelLeft\nMedia00CD=WheelUp\nMedia00B5=WheelDown\n",wheels,error));
     g_devices[source.token]=wheels.For(id,"");
@@ -136,13 +151,25 @@ int main()
         MediaChange(source,6,{key});
         MediaChange(source,6,{});
     }
-    assert(captured.size()==4);
+    assert(WaitCaptured(4));
     for (int i=0;i<4;++i) {
         assert(captured[i].type==INPUT_MOUSE);
         assert(captured[i].mi.dwFlags==static_cast<DWORD>(i<2?MOUSEEVENTF_HWHEEL:MOUSEEVENTF_WHEEL));
         assert(static_cast<LONG>(captured[i].mi.mouseData)==(i%2?-WHEEL_DELTA:WHEEL_DELTA));
     }
     assert(!ParseConfig("Media00E9=Ctrl+WheelRight",wheels,error));
+    Config gestures;
+    assert(ParseConfig("CID0053=Ctrl+A\nCID0053.Hold=Ctrl+B\n",gestures,error));
+    {
+        std::lock_guard<std::recursive_mutex> lock(g_inputMutex);
+        g_devices[7]=gestures.For("","");
+        captured.clear();
+    }
+    // The hold fires from the input thread's own timer.
+    assert(PostButton(7,cidBase+0x53,false) && WaitCaptured(4) && captured[1].ki.wVk=='B');
+    assert(PostButton(7,cidBase+0x53,true) && WaitCaptured(4));
+    StopInput();
+    assert(!g_hook && !g_inputWindow.load() && g_pending.empty());
     g_devices.clear();
     puts("PASS USB/Bluetooth IDs, generic HID isolation, HID++ merge, scoped consumer keys and deduplication");
 

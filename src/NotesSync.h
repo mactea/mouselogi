@@ -18,6 +18,7 @@ unsigned failures=0;
 void SyncNow()
 {
     nextSync=0;
+    Schedule();
 }
 
 void LocalChange()
@@ -27,6 +28,7 @@ void LocalChange()
     ULONGLONG now=GetTickCount64();
     if (!firstChange) firstChange=now;
     nextSync=std::min(firstChange+3000,lastActivity+500);
+    Schedule();
 }
 
 void StartSync()
@@ -81,7 +83,7 @@ void TickSync()
     job->cache=std::move(cache);
     auto config=settings;
     if (now<retryAccelerationAt) config.accelerate=false;
-    std::thread([job,config,device=store.device] {
+    std::thread([job,config,device=store.device,target=window] {
         try {
             auto& client=job->cache.Connection(config);
             Sync(client,job->cache,job->book,device);
@@ -91,6 +93,7 @@ void TickSync()
             job->error=error;
         }
         job->done=true;
+        PostMessageW(target,kWorkerDone,0,0);
     }).detach();
     transfer=job;
 }
@@ -174,5 +177,6 @@ void Configure()
         // An already sent request may finish, but its result belongs to the old account.
         if (transfer) transfer->obsolete=true;
         firstChange=settings.enabled?GetTickCount64():0;
+        Schedule();
     }
 }

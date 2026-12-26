@@ -234,7 +234,7 @@
         bool failed=false, queried=false;
     };
 
-    const UINT kDevicesChanged=WM_APP+3, kCidEvent=WM_APP+4;
+    const UINT kDevicesChanged=WM_APP+3;
     struct DevicePlan {
         std::shared_ptr<const Config> config;
         std::string app;
@@ -408,9 +408,9 @@
                     if (state.active.count(cid)) down.insert(cid);
                 }
                 for (auto cid:previous) if (!down.count(cid))
-                    PostMessageW(bus.target,kCidEvent,state.token,MAKELPARAM(cid,1));
+                    PostButton(state.token,cidBase+cid,true);
                 for (auto cid:down) if (!previous.count(cid))
-                    PostMessageW(bus.target,kCidEvent,state.token,MAKELPARAM(cid,0));
+                    PostButton(state.token,cidBase+cid,false);
                 previous.swap(down);
             }
         }

@@ -43,6 +43,10 @@ void Status(const wstring& text)
     SetWindowTextW(status,text.c_str());
 }
 
+// The timer runs once, at the next deadline. Workers post this message when done.
+constexpr UINT kWorkerDone=WM_APP+2;
+void Schedule();
+
 #include "src/NotesSync.h"
 
 void Layout()
@@ -143,10 +147,29 @@ struct LocalSave {
 };
 std::unique_ptr<LocalSave> localSave;
 
+// Call after any change to a deadline below or to the state it depends on.
+void Schedule()
+{
+    constexpr ULONGLONG never=~0ULL;
+    const auto now=GetTickCount64();
+    ULONGLONG due=closeDeadline?closeDeadline:never;
+    if (localSave) { if (localSave->done) due=now; }
+    else if (dirty) due=std::min(due,saveAt);
+    if (IsWindowEnabled(window)) {
+        if (transfer) {
+            if (transfer->done && (settings.enabled || transfer->obsolete)) due=now;
+        } else if (settings.enabled && (!closeDeadline || firstChange)) due=std::min(due,nextSync);
+    }
+    if (due==never) { KillTimer(window,1); return; }
+    // The floor keeps repeated work no more frequent than ten times a second.
+    SetTimer(window,1,UINT(std::max(100ULL,due>now?due-now:0ULL)),nullptr);
+}
+
 bool SaveFailed(const wstring& error)
 {
     Status(L"未保存 · "+error);
     saveAt=GetTickCount64()+2000;
+    Schedule();
     return false;
 }
 
@@ -172,6 +195,7 @@ bool QueueSave()
                 task->error=L"无法完成后台保存";
             }
             task->done=true;
+            PostMessageW(window,kWorkerDone,0,0);
         });
         localSave=std::move(job);
         firstEditAt=0;
@@ -387,8 +411,15 @@ LRESULT CALLBACK Procedure(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp)
             SendMessageW(status,WM_SETFONT,WPARAM(GetStockObject(DEFAULT_GUI_FONT)),TRUE);
             Refresh(Read(store.root+L"selected",true));
             StartSync();
-            SetTimer(window,1,100,nullptr);
+            Schedule();
             return 0;
+        case WM_ENABLE:
+            // Sync pauses behind modal dialogs.
+            if (wp) Schedule();
+            break;
+        case WM_POWERBROADCAST:
+            if (wp==PBT_APMRESUMEAUTOMATIC) SyncNow();
+            break;
         case WM_DPICHANGED: {
             auto& r=*reinterpret_cast<RECT*>(lp);
             SetWindowPos(hwnd,nullptr,r.left,r.top,r.right-r.left,r.bottom-r.top,SWP_NOZORDER|SWP_NOACTIVATE);
@@ -423,14 +454,18 @@ LRESULT CALLBACK Procedure(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp)
                 ++editRevision;
                 if (!dirty) Status(L"正在编辑…");
                 dirty=true;
+                Schedule();
             } else if (!lp || HWND(lp)==addButton) Command(LOWORD(wp));
             return 0;
         case WM_TIMER:
+        case kWorkerDone:
+            KillTimer(window,1);
             if (localSave && localSave->done) FinishSave();
             if (dirty && !localSave && GetTickCount64()>=saveAt) QueueSave();
             if (IsWindowEnabled(window)) TickSync();
             if (closeDeadline && ((!transfer && !firstChange) || GetTickCount64()>=closeDeadline))
                 DestroyWindow(window);
+            else Schedule();
             return 0;
         case WM_APP+1:
             closeDeadline=0;
@@ -450,6 +485,7 @@ LRESULT CALLBACK Procedure(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp)
                     ShowWindow(window,SW_HIDE);
                     closeDeadline=GetTickCount64()+4000;
                     if (firstChange) SyncNow();
+                    else Schedule();
                 } else DestroyWindow(window);
             } else MessageBoxW(window,L"本地保存失败，请先复制未保存的内容。",L"云写字板",MB_ICONERROR);
             return 0;
@@ -464,6 +500,7 @@ LRESULT CALLBACK Procedure(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp)
     } catch (const wstring& error) {
         MessageBoxW(hwnd,error.c_str(),L"云写字板",MB_ICONERROR);
         if (msg==WM_CREATE) return -1;
+        if (msg==WM_TIMER || msg==kWorkerDone) Schedule();
         return 0;
     }
     return DefWindowProcW(hwnd,msg,wp,lp);

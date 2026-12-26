@@ -347,6 +347,8 @@
     {
         POINT cursor = {};
         GetCursorPos(&cursor);
+        RequestTemperatures();
+        WaitForSingleObject(g_temperatureReady, 300);
 
         HMENU menu = CreatePopupMenu();
         if (menu == NULL)
@@ -432,7 +434,7 @@
 
         switch (message)
         {
-            case WM_APP+19: AddTrayIcon(hwnd); return 0;
+            case kTemperatureChanged: AddTrayIcon(hwnd); return 0;
             case kAppChange:
                 UpdateApp();
                 return 0;
@@ -441,9 +443,12 @@
                 auto next=g_manager.Snapshot();
                 if (g_status.primary!=next.primary) ClearPresses();
                 // Consumer tokens refer to positions in the current inventory.
-                for (auto it=g_pending.begin();it!=g_pending.end();) {
-                    if (it->first.first>=mediaToken) it=g_pending.erase(it);
-                    else ++it;
+                {
+                    std::lock_guard<std::recursive_mutex> lock(g_inputMutex);
+                    for (auto it=g_pending.begin();it!=g_pending.end();) {
+                        if (it->first.first>=mediaToken) it=g_pending.erase(it);
+                        else ++it;
+                    }
                 }
                 g_consumers.clear();
                 g_status=std::move(next);
@@ -458,14 +463,6 @@
                 g_consumers.erase(reinterpret_cast<HANDLE>(lParam));
                 SetTimer(hwnd,kScan,350,nullptr);
                 return 0;
-            case kCidEvent:
-            {
-                POINT cursor{};
-                GetCursorPos(&cursor);
-                if (!HIWORD(lParam) && Learn(cidBase+LOWORD(lParam))) return 0;
-                HandleButton({static_cast<unsigned>(wParam),cidBase+LOWORD(lParam)},HIWORD(lParam)!=0,cursor);
-                return 0;
-            }
             case kSendError:
                 UpdateTrayStatus();
                 return 0;
@@ -483,6 +480,7 @@
                 SignalQuitEvent();
                 return 0;
             case kTrayCallbackMessage:
+                if (LOWORD(lParam)==WM_MOUSEMOVE || LOWORD(lParam)==NIN_POPUPOPEN) RequestTemperatures();
                 if (LOWORD(lParam)==WM_LBUTTONUP || LOWORD(lParam)==NIN_KEYSELECT) OpenSettings();
                 else if (IsTrayMenuRequest(lParam)) RequestTrayMenu(hwnd);
                 return 0;
@@ -525,7 +523,6 @@
                 break;
 
             case WM_TIMER:
-                if (wParam==kClickTimer) ProcessTimers();
                 if (wParam==kScan) { KillTimer(hwnd,kScan); RequestScan(false,g_resume); g_resume=false; }
                 if (wParam==kReload) { KillTimer(hwnd,kReload); ReloadConfig(false); }
                 if (wParam==kRetryTray && AddTrayIcon(hwnd)) KillTimer(hwnd,kRetryTray);

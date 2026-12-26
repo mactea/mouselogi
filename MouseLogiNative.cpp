@@ -57,6 +57,13 @@ namespace
 
     std::wstring g_configPath;
     HWND g_trayWindow = NULL;
+    // Owned by the input thread, which also owns the mouse hook. See InputThread.h.
+    std::atomic<HWND> g_inputWindow{nullptr};
+    const UINT kButtonEvent = WM_APP + 4;
+    bool PostButton(unsigned token, int button, bool up)
+    {
+        return PostMessageW(g_inputWindow, kButtonEvent, token, (static_cast<LPARAM>(button) << 1) | (up ? 1 : 0)) != FALSE;
+    }
     HICON g_trayIcon = NULL;
     bool g_trayIconVisible = false;
     bool g_trayEffective = false;
@@ -280,6 +287,7 @@ namespace
 
 #include "src/Devices.h"
 #include "src/Input.h"
+#include "src/InputThread.h"
     DeviceManager g_manager;
     DeviceSnapshot g_status;
     std::shared_ptr<const Config> g_config=std::make_shared<Config>();
@@ -327,15 +335,21 @@ namespace
     {
         auto standard=g_config->For(g_status.primary,g_app);
         standard.erase(standard.lower_bound(cidBase),standard.end());
-        g_standard.swap(standard);
-        g_devices.clear();
+        std::map<unsigned,Profile> devices;
         for (auto& d:g_status.devices)
-            if (!d.active.empty()) g_devices.emplace(d.token,g_config->For(d.id,g_app));
-        UpdateMedia();
-        for (auto it=g_pending.begin();it!=g_pending.end();) {
-            if (!Lookup(it->first)) it=g_pending.erase(it);
-            else ++it;
+            if (!d.active.empty()) devices.emplace(d.token,g_config->For(d.id,g_app));
+        if (MediaEnabled()) AddMediaProfiles(devices);
+        {
+            // Build outside the lock and swap inside, so the hook never waits for parsing.
+            std::lock_guard<std::recursive_mutex> lock(g_inputMutex);
+            g_standard.swap(standard);
+            g_devices.swap(devices);
+            for (auto it=g_pending.begin();it!=g_pending.end();) {
+                if (!Lookup(it->first)) it=g_pending.erase(it);
+                else ++it;
+            }
         }
+        UpdateMedia();
         if (scan) RequestScan(false);
         UpdateTrayStatus();
     }
@@ -470,9 +484,10 @@ int RunMouseLogiNative(HINSTANCE instance)
     auto notification=RegisterDeviceNotificationW(g_trayWindow,&filter,DEVICE_NOTIFY_WINDOW_HANDLE);
     auto watcher=FindFirstChangeNotificationW(GetExeDirectory().c_str(),FALSE,
                           FILE_NOTIFY_CHANGE_FILE_NAME|FILE_NOTIFY_CHANGE_LAST_WRITE|FILE_NOTIFY_CHANGE_SIZE);
+    // The input window must exist before the first scan can start device readers.
+    const bool hooked=StartInput(instance);
     ReloadConfig(true);
-    g_hook=SetWindowsHookExW(WH_MOUSE_LL,MouseHookProc,instance,0);
-    bool running=g_hook!=nullptr;
+    bool running=hooked;
     if (!running) MessageBoxW(nullptr,L"无法启动鼠标按键，请关闭其他实例后重试。",L"MouseLogi",MB_ICONERROR);
     if (running && !HasCommandLineArgument(L"--background") && !resetRequested) OpenSettings();
     StartTemperatureMonitor();
@@ -499,16 +514,16 @@ int RunMouseLogiNative(HINSTANCE instance)
     }
     StopTemperatureMonitor();
     StopMedia();
-    if (g_hook) UnhookWindowsHookEx(g_hook);
     if (g_foreground) UnhookWinEvent(g_foreground);
     if (notification) UnregisterDeviceNotification(notification);
     if (watcher!=INVALID_HANDLE_VALUE) FindCloseChangeNotification(watcher);
     g_manager.Stop();
+    StopInput();
     StopTray();
     CloseHandle(quitEvent);
     ReleaseMutex(mutex);
     CloseHandle(mutex);
-    return g_hook ? 0 : 1;
+    return hooked ? 0 : 1;
 }
 
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int)

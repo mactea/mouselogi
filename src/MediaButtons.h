@@ -29,9 +29,19 @@
         return 0;
     }
 
+    bool MediaEnabled() { return g_learning || (g_config->hasMedia && !g_paused); }
+
+    void AddMediaProfiles(std::map<unsigned,Profile>& devices)
+    {
+        for (auto& device:g_status.devices) {
+            auto token=MediaSource(device.id);
+            if (token) devices[token]=g_config->For(device.id,g_app);
+        }
+    }
+
     void UpdateMedia()
     {
-        if (!g_learning && (!g_config->hasMedia || g_paused)) {
+        if (!MediaEnabled()) {
             StopMedia();
             return;
         }
@@ -39,10 +49,8 @@
             RAWINPUTDEVICE input{0x0C,1,RIDEV_INPUTSINK|RIDEV_DEVNOTIFY,g_trayWindow};
             g_mediaListening=RegisterRawInputDevices(&input,1,sizeof(input))!=FALSE;
         }
-        for (auto& device:g_status.devices) {
-            auto token=MediaSource(device.id);
-            if (token) g_devices[token]=g_config->For(device.id,g_app);
-        }
+        std::lock_guard<std::recursive_mutex> lock(g_inputMutex);
+        AddMediaProfiles(g_devices);
     }
 
     ConsumerInput ReadConsumer(HANDLE handle)
@@ -68,12 +76,10 @@
     void MediaChange(ConsumerInput& device,BYTE reportId,const std::set<USAGE>& current)
     {
         auto& previous=device.down[reportId];
-        POINT cursor{};
-        GetCursorPos(&cursor);
         for (auto key:previous) if (!current.count(key))
-            HandleButton({device.token,mediaBase+key},true,cursor);
+            PostButton(device.token,mediaBase+key,true);
         for (auto key:current) if (key && !previous.count(key) && !Learn(mediaBase+key,device.token))
-            HandleButton({device.token,mediaBase+key},false,cursor);
+            PostButton(device.token,mediaBase+key,false);
         previous=current;
     }
 

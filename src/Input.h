@@ -2,16 +2,20 @@
     constexpr UINT_PTR kClickTimer=21;
     constexpr UINT kLearned=WM_APP+7;
     constexpr UINT_PTR kLearnTimeout=28;
-    bool g_learning=false;
+    // Guards the profiles and press state below, which the UI and input threads share.
+    // Recursive because SendInput can re-enter the hook on the same thread.
+    std::recursive_mutex g_inputMutex;
+    std::atomic<bool> g_learning{false};
     bool g_learnedDown[3]={};
-    HWND g_settings=nullptr;
+    std::atomic<HWND> g_settings{nullptr};
 
     bool Learn(int button, unsigned source=0)
     {
         if (!g_learning || !g_settings || GetForegroundWindow()!=g_settings) return false;
-        if (!PostMessageW(g_settings,kLearned,button,source)) return false;
-        g_learning=false;
-        return true;
+        if (!g_learning.exchange(false)) return false;
+        if (PostMessageW(g_settings,kLearned,button,source)) return true;
+        g_learning=true;
+        return false;
     }
     using ButtonId=std::pair<unsigned,int>;
     struct PendingPress {
@@ -26,9 +30,9 @@
     int g_wheel[2]={};
     Profile g_standard;
     std::map<unsigned,Profile> g_devices;
-    bool g_paused=false;
+    std::atomic<bool> g_paused{false};
     const UINT kSendError=WM_APP+5;
-    bool g_errorPosted=false;
+    std::atomic<bool> g_errorPosted{false};
 
     // SendInput can accept only a prefix. Release precisely the keys left down by it.
     bool SendShortcut(const Shortcut& shortcut)
@@ -70,10 +74,11 @@
 
     void ClearPresses()
     {
+        // A timer left running finds nothing pending and stops itself.
+        std::lock_guard<std::recursive_mutex> lock(g_inputMutex);
         g_pending.clear();
         g_sideDown[0]=g_sideDown[1]=g_paired=false;
         g_wheel[0]=g_wheel[1]=0;
-        if (g_trayWindow) KillTimer(g_trayWindow,kClickTimer);
     }
 
     Action Direction(POINT from,POINT to)
@@ -113,8 +118,8 @@
             if (due && (!next || due<next)) next=due;
             ++it;
         }
-        KillTimer(g_trayWindow,kClickTimer);
-        if (next) SetTimer(g_trayWindow,kClickTimer,(std::max)(1u,static_cast<UINT>(hid_io::Remaining(next,now))),nullptr);
+        KillTimer(g_inputWindow,kClickTimer);
+        if (next) SetTimer(g_inputWindow,kClickTimer,(std::max)(1u,static_cast<UINT>(hid_io::Remaining(next,now))),nullptr);
     }
 
     bool HandleButton(ButtonId key,bool up,POINT pt)
@@ -220,6 +225,7 @@
             Trigger trigger;
             bool up=false;
             if (!(mouse->flags&LLMHF_INJECTED) && TryMessageToTrigger(message,mouse,&trigger,&up)) {
+                std::lock_guard<std::recursive_mutex> lock(g_inputMutex);
                 if (trigger<TriggerWheelUp && up && g_learnedDown[trigger]) {
                     g_learnedDown[trigger]=false;
                     return 1;

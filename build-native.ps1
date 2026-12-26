@@ -47,27 +47,29 @@ call "%ML_VCVARS%" >nul
 if errorlevel 1 exit /b 1
 cd /d "%ML_ROOT%"
 if errorlevel 1 exit /b 1
-set "FLAGS=/nologo /std:c++17 /utf-8 /O2 /MT /EHsc /W4 /DUNICODE /D_UNICODE"
+set "FLAGS=/nologo /std:c++17 /utf-8 /O1 /GL /Gw /MT /EHsc /W4 /DUNICODE /D_UNICODE"
+rem Static C++ runtime plus the Universal CRT that ships with Windows 10 and later.
+set "LINKOPTS=/LTCG /OPT:REF /OPT:ICF /NODEFAULTLIB:libucrt.lib /DEFAULTLIB:ucrt.lib"
 set "LIBS=user32.lib kernel32.lib shell32.lib gdi32.lib hid.lib setupapi.lib psapi.lib advapi32.lib ole32.lib oleaut32.lib wbemuuid.lib"
 set "NOTESLIBS=user32.lib kernel32.lib shell32.lib gdi32.lib comctl32.lib comdlg32.lib ole32.lib winhttp.lib bcrypt.lib crypt32.lib"
 rc.exe /nologo /fo "%ML_OUT%\Notes.res" assets\Notes.rc
 if errorlevel 1 exit /b 1
-cl.exe %FLAGS% /Fo"%ML_OUT%\MouseLogiNotes.obj" /Fe"%ML_OUT%\MouseLogiNotes.exe" MouseLogiNotes.cpp "%ML_OUT%\Notes.res" %NOTESLIBS% /link /SUBSYSTEM:WINDOWS /OPT:REF /OPT:ICF /MANIFEST:EMBED /MANIFESTUAC:"level='asInvoker' uiAccess='false'"
+cl.exe %FLAGS% /Fo"%ML_OUT%\MouseLogiNotes.obj" /Fe"%ML_OUT%\MouseLogiNotes.exe" MouseLogiNotes.cpp "%ML_OUT%\Notes.res" %NOTESLIBS% /link /SUBSYSTEM:WINDOWS %LINKOPTS% /MANIFEST:EMBED /MANIFESTUAC:"level='asInvoker' uiAccess='false'"
 if errorlevel 1 exit /b 1
 rc.exe /nologo /fo "%ML_OUT%\MouseLogi.res" assets\MouseLogi.rc
 if errorlevel 1 exit /b 1
-cl.exe %FLAGS% /Fo"%ML_OUT%\MouseLogiNative.obj" /Fe"%ML_OUT%\MouseLogiNative.exe" MouseLogiNative.cpp "%ML_OUT%\MouseLogi.res" %LIBS% /link /SUBSYSTEM:WINDOWS /OPT:REF /OPT:ICF /MANIFEST:EMBED /MANIFESTUAC:"level='requireAdministrator' uiAccess='false'"
+cl.exe %FLAGS% /Fo"%ML_OUT%\MouseLogiNative.obj" /Fe"%ML_OUT%\MouseLogiNative.exe" MouseLogiNative.cpp "%ML_OUT%\MouseLogi.res" %LIBS% /link /SUBSYSTEM:WINDOWS %LINKOPTS% /MANIFEST:EMBED /MANIFESTUAC:"level='requireAdministrator' uiAccess='false'"
 if errorlevel 1 exit /b 1
-cl.exe %FLAGS% /Fo"%ML_OUT%\MouseLogiProbe.obj" /Fe"%ML_OUT%\MouseLogiProbe.exe" MouseLogiProbe.cpp user32.lib kernel32.lib /link /SUBSYSTEM:CONSOLE /OPT:REF /OPT:ICF
+cl.exe %FLAGS% /Fo"%ML_OUT%\MouseLogiProbe.obj" /Fe"%ML_OUT%\MouseLogiProbe.exe" MouseLogiProbe.cpp user32.lib kernel32.lib /link /SUBSYSTEM:CONSOLE %LINKOPTS%
 if errorlevel 1 exit /b 1
-cl.exe %FLAGS% /Fo"%ML_OUT%\MouseLogiHidProbe.obj" /Fe"%ML_OUT%\MouseLogiHidProbe.exe" MouseLogiHidProbe.cpp user32.lib kernel32.lib hid.lib setupapi.lib /link /SUBSYSTEM:CONSOLE /OPT:REF /OPT:ICF
+cl.exe %FLAGS% /Fo"%ML_OUT%\MouseLogiHidProbe.obj" /Fe"%ML_OUT%\MouseLogiHidProbe.exe" MouseLogiHidProbe.cpp user32.lib kernel32.lib hid.lib setupapi.lib /link /SUBSYSTEM:CONSOLE %LINKOPTS%
 if errorlevel 1 exit /b 1
 if "%ML_TEST%"=="0" exit /b 0
-cl.exe %FLAGS% /Fo"%ML_OUT%\NotesTests.obj" /Fe"%ML_OUT%\NotesTests.exe" tests\NotesTests.cpp "%ML_OUT%\Notes.res" %NOTESLIBS% /link /SUBSYSTEM:CONSOLE
+cl.exe %FLAGS% /Fo"%ML_OUT%\NotesTests.obj" /Fe"%ML_OUT%\NotesTests.exe" tests\NotesTests.cpp "%ML_OUT%\Notes.res" %NOTESLIBS% /link /SUBSYSTEM:CONSOLE %LINKOPTS%
 if errorlevel 1 exit /b 1
 "%ML_OUT%\NotesTests.exe"
 if not "%errorlevel%"=="0" exit /b 1
-cl.exe %FLAGS% /Fo"%ML_OUT%\Tests.obj" /Fe"%ML_OUT%\Tests.exe" tests\Tests.cpp "%ML_OUT%\MouseLogi.res" %LIBS% /link /SUBSYSTEM:CONSOLE
+cl.exe %FLAGS% /Fo"%ML_OUT%\Tests.obj" /Fe"%ML_OUT%\Tests.exe" tests\Tests.cpp "%ML_OUT%\MouseLogi.res" %LIBS% /link /SUBSYSTEM:CONSOLE %LINKOPTS%
 if errorlevel 1 exit /b 1
 "%ML_OUT%\Tests.exe"
 if not "%errorlevel%"=="0" exit /b 1

@@ -1,9 +1,15 @@
 #pragma once
+    // Sensors are read once at startup and then only while someone looks at the tray
+    // icon. Connections stay open between reads and are released after a quiet spell.
     constexpr DWORD kTemperatureIntervalMs = 5000;
+    constexpr DWORD kTemperatureReleaseMs = 30000;
+    const UINT kTemperatureChanged = WM_APP + 19;
     std::mutex g_temperatureMutex;
     std::wstring g_temperatureShort;          // compact line for the tray tooltip
     std::vector<std::wstring> g_temperatureLines; // per-sensor detail lines for the menu
     HANDLE g_temperatureStopEvent = NULL;
+    HANDLE g_temperatureRequest = NULL; // auto-reset, wakes the worker
+    HANDLE g_temperatureReady = NULL;   // manual-reset, set when the cache is current
     std::thread g_temperatureThread;
 
     // --- Temperature sensors (read on a background thread; see TemperatureThreadProc) ---
@@ -16,28 +22,121 @@
         double celsius;
     };
 
-    void ReadAcpiThermalZones(std::vector<TemperatureReading>* out)
+    using Microsoft::WRL::ComPtr;
+
+    typedef int (*nvmlInit_t)(void);
+    typedef int (*nvmlShutdown_t)(void);
+    typedef int (*nvmlDeviceGetCount_t)(unsigned int*);
+    typedef int (*nvmlDeviceGetHandleByIndex_t)(unsigned int, void**);
+    typedef int (*nvmlDeviceGetTemperature_t)(void*, int, unsigned int*);
+    typedef int (*nvmlDeviceGetName_t)(void*, char*, unsigned int);
+
+    // Used only by the temperature thread.
+    struct TemperatureSensors
     {
-        IWbemLocator* locator = NULL;
-        if (FAILED(CoCreateInstance(CLSID_WbemLocator, 0, CLSCTX_INPROC_SERVER,
-                                    IID_IWbemLocator, reinterpret_cast<void**>(&locator))))
+        ComPtr<IWbemServices> services;
+        HMODULE nvml = NULL;
+        nvmlShutdown_t shutdown = NULL;
+        nvmlDeviceGetCount_t getCount = NULL;
+        nvmlDeviceGetHandleByIndex_t getHandle = NULL;
+        nvmlDeviceGetTemperature_t getTemp = NULL;
+        nvmlDeviceGetName_t getName = NULL;
+        std::vector<int> drives;
+        bool isOpen = false;
+
+        TemperatureSensors() = default;
+        TemperatureSensors(const TemperatureSensors&) = delete;
+        TemperatureSensors& operator=(const TemperatureSensors&) = delete;
+        ~TemperatureSensors() { Close(); }
+
+        void Open()
+        {
+            if (!isOpen)
+            {
+                isOpen = true;
+                OpenNvml();
+                for (int drive = 0; drive < 16; ++drive)
+                {
+                    drives.push_back(drive);
+                }
+            }
+            if (!services)
+            {
+                OpenWmi(); // also reconnects after a failed query
+            }
+        }
+
+        void Close()
+        {
+            services.Reset();
+            if (shutdown)
+            {
+                shutdown();
+            }
+            shutdown = NULL;
+            if (nvml)
+            {
+                FreeLibrary(nvml);
+            }
+            nvml = NULL;
+            drives.clear();
+            isOpen = false;
+        }
+
+    private:
+        void OpenWmi()
+        {
+            ComPtr<IWbemLocator> locator;
+            if (FAILED(CoCreateInstance(CLSID_WbemLocator, 0, CLSCTX_INPROC_SERVER,
+                                        IID_IWbemLocator, reinterpret_cast<void**>(locator.GetAddressOf()))))
+            {
+                return;
+            }
+            if (FAILED(locator->ConnectServer(_bstr_t(L"ROOT\\WMI"), NULL, NULL, NULL,
+                                              0, NULL, NULL, services.GetAddressOf())))
+            {
+                return;
+            }
+            CoSetProxyBlanket(services.Get(), RPC_C_AUTHN_WINNT, RPC_C_AUTHZ_NONE, NULL,
+                              RPC_C_AUTHN_LEVEL_CALL, RPC_C_IMP_LEVEL_IMPERSONATE, NULL, EOAC_NONE);
+        }
+
+        void OpenNvml()
+        {
+            nvml = LoadLibraryW(L"nvml.dll");
+            if (nvml == NULL)
+            {
+                nvml = LoadLibraryW(L"C:\\Program Files\\NVIDIA Corporation\\NVSMI\\nvml.dll");
+            }
+            if (nvml == NULL)
+            {
+                return;
+            }
+
+            nvmlInit_t init = reinterpret_cast<nvmlInit_t>(GetProcAddress(nvml, "nvmlInit_v2"));
+            nvmlShutdown_t stop = reinterpret_cast<nvmlShutdown_t>(GetProcAddress(nvml, "nvmlShutdown"));
+            getCount = reinterpret_cast<nvmlDeviceGetCount_t>(GetProcAddress(nvml, "nvmlDeviceGetCount_v2"));
+            getHandle = reinterpret_cast<nvmlDeviceGetHandleByIndex_t>(GetProcAddress(nvml, "nvmlDeviceGetHandleByIndex_v2"));
+            getTemp = reinterpret_cast<nvmlDeviceGetTemperature_t>(GetProcAddress(nvml, "nvmlDeviceGetTemperature"));
+            getName = reinterpret_cast<nvmlDeviceGetName_t>(GetProcAddress(nvml, "nvmlDeviceGetName"));
+            // A non-null shutdown marks NVML as initialized.
+            if (init && stop && getCount && getHandle && getTemp && init() == 0)
+            {
+                shutdown = stop;
+            }
+        }
+    };
+
+    void ReadAcpiThermalZones(TemperatureSensors& sensors, std::vector<TemperatureReading>* out)
+    {
+        if (!sensors.services)
         {
             return;
         }
-
-        IWbemServices* services = NULL;
-        if (FAILED(locator->ConnectServer(_bstr_t(L"ROOT\\WMI"), NULL, NULL, NULL,
-                                          0, NULL, NULL, &services)))
-        {
-            locator->Release();
-            return;
-        }
-
-        CoSetProxyBlanket(services, RPC_C_AUTHN_WINNT, RPC_C_AUTHZ_NONE, NULL,
-                          RPC_C_AUTHN_LEVEL_CALL, RPC_C_IMP_LEVEL_IMPERSONATE, NULL, EOAC_NONE);
 
         IEnumWbemClassObject* enumerator = NULL;
-        if (SUCCEEDED(services->ExecQuery(
+        HRESULT result = WBEM_S_FALSE;
+        if (SUCCEEDED(sensors.services->ExecQuery(
                 _bstr_t(L"WQL"),
                 _bstr_t(L"SELECT InstanceName, CurrentTemperature FROM MSAcpi_ThermalZoneTemperature"),
                 WBEM_FLAG_FORWARD_ONLY | WBEM_FLAG_RETURN_IMMEDIATELY, NULL, &enumerator)) &&
@@ -47,7 +146,9 @@
             {
                 IWbemClassObject* obj = NULL;
                 ULONG returned = 0;
-                if (enumerator->Next(WBEM_INFINITE, 1, &obj, &returned) != S_OK || returned == 0)
+                // Bounded, so an unresponsive WMI service cannot hang shutdown.
+                result = enumerator->Next(2000, 1, &obj, &returned);
+                if (result != S_OK || returned == 0)
                 {
                     break;
                 }
@@ -85,80 +186,61 @@
             }
             enumerator->Release();
         }
-
-        services->Release();
-        locator->Release();
+        else
+        {
+            result = E_FAIL;
+        }
+        if (FAILED(result))
+        {
+            sensors.services.Reset();
+        }
     }
 
-    typedef int (*nvmlInit_t)(void);
-    typedef int (*nvmlShutdown_t)(void);
-    typedef int (*nvmlDeviceGetCount_t)(unsigned int*);
-    typedef int (*nvmlDeviceGetHandleByIndex_t)(unsigned int, void**);
-    typedef int (*nvmlDeviceGetTemperature_t)(void*, int, unsigned int*);
-    typedef int (*nvmlDeviceGetName_t)(void*, char*, unsigned int);
-
-    void ReadNvidiaGpu(std::vector<TemperatureReading>* out)
+    void ReadNvidiaGpu(TemperatureSensors& sensors, std::vector<TemperatureReading>* out)
     {
-        HMODULE nvml = LoadLibraryW(L"nvml.dll");
-        if (nvml == NULL)
-        {
-            nvml = LoadLibraryW(L"C:\\Program Files\\NVIDIA Corporation\\NVSMI\\nvml.dll");
-        }
-        if (nvml == NULL)
+        if (!sensors.shutdown)
         {
             return;
         }
 
-        nvmlInit_t init = reinterpret_cast<nvmlInit_t>(GetProcAddress(nvml, "nvmlInit_v2"));
-        nvmlShutdown_t shutdown = reinterpret_cast<nvmlShutdown_t>(GetProcAddress(nvml, "nvmlShutdown"));
-        nvmlDeviceGetCount_t getCount = reinterpret_cast<nvmlDeviceGetCount_t>(GetProcAddress(nvml, "nvmlDeviceGetCount_v2"));
-        nvmlDeviceGetHandleByIndex_t getHandle = reinterpret_cast<nvmlDeviceGetHandleByIndex_t>(GetProcAddress(nvml, "nvmlDeviceGetHandleByIndex_v2"));
-        nvmlDeviceGetTemperature_t getTemp = reinterpret_cast<nvmlDeviceGetTemperature_t>(GetProcAddress(nvml, "nvmlDeviceGetTemperature"));
-        nvmlDeviceGetName_t getName = reinterpret_cast<nvmlDeviceGetName_t>(GetProcAddress(nvml, "nvmlDeviceGetName"));
-
-        if (init && shutdown && getCount && getHandle && getTemp && init() == 0)
+        unsigned int count = 0;
+        if (sensors.getCount(&count) == 0)
         {
-            unsigned int count = 0;
-            if (getCount(&count) == 0)
+            for (unsigned int i = 0; i < count; ++i)
             {
-                for (unsigned int i = 0; i < count; ++i)
+                void* device = NULL;
+                if (sensors.getHandle(i, &device) != 0)
                 {
-                    void* device = NULL;
-                    if (getHandle(i, &device) != 0)
-                    {
-                        continue;
-                    }
-
-                    unsigned int tempC = 0;
-                    if (getTemp(device, 0 /*NVML_TEMPERATURE_GPU*/, &tempC) != 0)
-                    {
-                        continue;
-                    }
-
-                    std::wstring label = L"GPU";
-                    char nameBuf[96] = {};
-                    if (getName && getName(device, nameBuf, sizeof(nameBuf)) == 0)
-                    {
-                        wchar_t wide[96] = {};
-                        MultiByteToWideChar(CP_UTF8, 0, nameBuf, -1, wide, ARRAYSIZE(wide));
-                        label = wide;
-                    }
-
-                    TemperatureReading reading;
-                    reading.label = label;
-                    reading.celsius = static_cast<double>(tempC);
-                    out->push_back(reading);
+                    continue;
                 }
-            }
-            shutdown();
-        }
 
-        FreeLibrary(nvml);
+                unsigned int tempC = 0;
+                if (sensors.getTemp(device, 0 /*NVML_TEMPERATURE_GPU*/, &tempC) != 0)
+                {
+                    continue;
+                }
+
+                std::wstring label = L"GPU";
+                char nameBuf[96] = {};
+                if (sensors.getName && sensors.getName(device, nameBuf, sizeof(nameBuf)) == 0)
+                {
+                    wchar_t wide[96] = {};
+                    MultiByteToWideChar(CP_UTF8, 0, nameBuf, -1, wide, ARRAYSIZE(wide));
+                    label = wide;
+                }
+
+                TemperatureReading reading;
+                reading.label = label;
+                reading.celsius = static_cast<double>(tempC);
+                out->push_back(reading);
+            }
+        }
     }
 
-    void ReadNvmeDrives(std::vector<TemperatureReading>* out)
+    void ReadNvmeDrives(TemperatureSensors& sensors, std::vector<TemperatureReading>* out)
     {
-        for (int drive = 0; drive < 16; ++drive)
+        std::vector<int> found;
+        for (int drive : sensors.drives)
         {
             wchar_t path[32];
             swprintf_s(path, L"\\\\.\\PhysicalDrive%d", drive);
@@ -206,11 +288,14 @@
                     reading.label = label;
                     reading.celsius = static_cast<double>(kelvin) - 273.15;
                     out->push_back(reading);
+                    found.push_back(drive);
                 }
             }
 
             CloseHandle(handle);
         }
+        // Skip absent and non-NVMe drives until the sensors are reopened.
+        sensors.drives.swap(found);
     }
 
     void AppendTemperatureLines(const wchar_t* category,
@@ -227,12 +312,14 @@
 
     // Read every sensor once and publish a compact tooltip string plus per-sensor
     // detail lines into the shared cache under the lock.
-    void RefreshTemperatures()
+    // Returns whether the tooltip text changed.
+    bool RefreshTemperatures(TemperatureSensors& sensors)
     {
+        sensors.Open();
         std::vector<TemperatureReading> cpu, gpu, ssd;
-        ReadAcpiThermalZones(&cpu);
-        ReadNvidiaGpu(&gpu);
-        ReadNvmeDrives(&ssd);
+        ReadAcpiThermalZones(sensors, &cpu);
+        ReadNvidiaGpu(sensors, &gpu);
+        ReadNvmeDrives(sensors, &ssd);
 
         std::wstring shortText;
         wchar_t buffer[32];
@@ -260,6 +347,7 @@
         std::lock_guard<std::mutex> guard(g_temperatureMutex);
         g_temperatureShort.swap(shortText);
         g_temperatureLines.swap(lines);
+        return g_temperatureShort != shortText;
     }
 
     void TemperatureThreadProc()
@@ -269,19 +357,23 @@
         CoInitializeSecurity(NULL, -1, NULL, NULL, RPC_C_AUTHN_LEVEL_DEFAULT,
                              RPC_C_IMP_LEVEL_IMPERSONATE, NULL, EOAC_NONE, NULL);
 
-        for (;;)
         {
-            RefreshTemperatures();
-            PostMessageW(g_trayWindow, WM_APP + 19, 0, 0);
-            // Return idle pages (startup transients + the COM/NVML churn from this
-            // read) to the OS so the tray app keeps a small working set. Trimmed
-            // pages go to the standby list, so the low-level mouse hook only takes
-            // cheap soft faults — well within its timeout budget.
-            SetProcessWorkingSetSize(GetCurrentProcess(), static_cast<SIZE_T>(-1), static_cast<SIZE_T>(-1));
-            if (g_temperatureStopEvent == NULL ||
-                WaitForSingleObject(g_temperatureStopEvent, kTemperatureIntervalMs) == WAIT_OBJECT_0)
+            TemperatureSensors sensors; // released before CoUninitialize
+            HANDLE waits[] = { g_temperatureStopEvent, g_temperatureRequest };
+            DWORD result = WAIT_OBJECT_0 + 1;
+            while (result == WAIT_OBJECT_0 + 1)
             {
-                break;
+                if (RefreshTemperatures(sensors))
+                {
+                    PostMessageW(g_trayWindow, kTemperatureChanged, 0, 0);
+                }
+                SetEvent(g_temperatureReady);
+                result = WaitForMultipleObjects(2, waits, FALSE, kTemperatureReleaseMs);
+                if (result == WAIT_TIMEOUT)
+                {
+                    sensors.Close();
+                    result = WaitForMultipleObjects(2, waits, FALSE, INFINITE);
+                }
             }
         }
 
@@ -294,7 +386,26 @@
     void StartTemperatureMonitor()
     {
         g_temperatureStopEvent = CreateEventW(NULL, TRUE, FALSE, NULL); // manual-reset
-        g_temperatureThread = std::thread(TemperatureThreadProc);
+        g_temperatureRequest = CreateEventW(NULL, FALSE, FALSE, NULL);
+        g_temperatureReady = CreateEventW(NULL, TRUE, FALSE, NULL);
+        if (g_temperatureStopEvent && g_temperatureRequest && g_temperatureReady)
+        {
+            g_temperatureThread = std::thread(TemperatureThreadProc);
+        }
+    }
+
+    // UI thread only. Cheap enough to call on every mouse move over the tray icon.
+    void RequestTemperatures()
+    {
+        static ULONGLONG last = 0;
+        const ULONGLONG now = GetTickCount64();
+        if (!g_temperatureThread.joinable() || (last != 0 && now - last < kTemperatureIntervalMs))
+        {
+            return;
+        }
+        last = now;
+        ResetEvent(g_temperatureReady);
+        SetEvent(g_temperatureRequest);
     }
 
     void StopTemperatureMonitor()
@@ -307,9 +418,12 @@
         {
             g_temperatureThread.join();
         }
-        if (g_temperatureStopEvent != NULL)
+        for (HANDLE* event : { &g_temperatureStopEvent, &g_temperatureRequest, &g_temperatureReady })
         {
-            CloseHandle(g_temperatureStopEvent);
-            g_temperatureStopEvent = NULL;
+            if (*event != NULL)
+            {
+                CloseHandle(*event);
+                *event = NULL;
+            }
         }
     }
