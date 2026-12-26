@@ -1,5 +1,7 @@
 # MouseLogi
 
+Linux 版见 [linux/README.md](linux/README.md)。
+
 Windows 鼠标按键工具。主程序使用 Win32，提供中文设置窗口和系统托盘菜单。无需登录。默认后侧键后退，前侧键前进。
 
 ## 直接使用

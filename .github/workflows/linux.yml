@@ -1,0 +1,16 @@
+name: Linux
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install dependencies
+        run: sudo apt-get update && sudo apt-get install -y python3-evdev libsystemd-dev
+      - name: Test
+        run: cd linux && /usr/bin/python3 -m unittest discover -s tests -v
+      - name: Build package
+        run: linux/packaging/build-deb.sh

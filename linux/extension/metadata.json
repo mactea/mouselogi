@@ -1,0 +1,14 @@
+{
+  "uuid": "focus@mouselogi.io",
+  "name": "MouseLogi 当前程序",
+  "description": "告诉 MouseLogi 当前使用的是哪个程序，用于「只在某个程序中生效」的按键。只在本机记录程序名，不读取窗口标题和内容。",
+  "shell-version": [
+    "45",
+    "46",
+    "47",
+    "48",
+    "49",
+    "50"
+  ],
+  "version": 1
+}

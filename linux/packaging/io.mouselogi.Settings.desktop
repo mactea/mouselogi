@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=MouseLogi 鼠标设置
+Exec=mouselogi
+Icon=mouselogi
+NoDisplay=true

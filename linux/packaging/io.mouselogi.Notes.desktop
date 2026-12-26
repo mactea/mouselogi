@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=云写字板
+Comment=MouseLogi 笔记
+Exec=mouselogi --notes
+Icon=mouselogi
+Categories=Utility;TextEditor;

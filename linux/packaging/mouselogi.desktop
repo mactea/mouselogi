@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=MouseLogi 鼠标设置
+Comment=设置鼠标侧键、中键和滚轮的功能
+Exec=mouselogi
+Icon=mouselogi
+Categories=Settings;HardwareSettings;
+Keywords=mouse;logitech;鼠标;侧键;快捷键;
+Actions=notes;
+
+[Desktop Action notes]
+Name=云写字板
+Exec=mouselogi --notes
