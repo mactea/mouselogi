@@ -1,0 +1,8 @@
+{
+  "string": [
+    {
+      "name": "bluetooth_reason",
+      "value": "用于连接罗技蓝牙鼠标，接收侧键操作"
+    }
+  ]
+}

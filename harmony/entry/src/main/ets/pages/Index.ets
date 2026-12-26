@@ -1,17 +1,27 @@
 import { Note, Sync, edit, manifest } from '../Book'
 import { account, Config, Cos, saveAccount } from '../Cos'
 import { read, write, uuid, readMouse, writeJson } from '../Local'
-import { MouseConfig, MouseMapper, defaults, tabTarget } from '../Mouse'
+import { Binding, MouseConfig, MouseMapper, defaults, linkButtons, parseShortcut, sendMessage, tabTarget } from '../Mouse'
 import { MouseSettings } from './MouseSettings'
+import { mouseLink } from '../MouseLink'
+import { keepRunning } from '../Background'
+import { abilityAccessCtrl, common } from '@kit.AbilityKit'
+import keys from 'libkeys.so'
 
 @Entry
 @Component
 struct Index {
   @State mouseOpen: boolean = false
+  @State mouseNotice: string = ''
+  @State linkText: string = ''
+  @State linkPress: number = 0
+  @StorageProp('active') windowActive: boolean = true
+  private learning: boolean = false
+  private linkMapper: MouseMapper = new MouseMapper((action: Binding) => { this.runLinkAction(action) })
   @State font: number = 16
   private mousePath: string = ''
   private mouseConfig: MouseConfig = defaults()
-  private mapper: MouseMapper = new MouseMapper((action: number) => { this.runMouseAction(action) })
+  private mapper: MouseMapper = new MouseMapper((action: Binding) => { this.runMouseAction(action) })
   @State notes: Note[] = []
   @State selected: string = ''
   @State title: string = ''
@@ -65,6 +75,7 @@ struct Index {
       this.status = '鼠标设置读取失败，映射已暂停'
     }
     this.ready = true
+    this.applyLink()
     this.lifecycle()
   }
 
@@ -80,7 +91,53 @@ struct Index {
     this.poll = setInterval(() => { this.refresh() }, 10000)
   }
 
+  // Starts, changes or stops the Bluetooth link to match the saved rules.
+  private async applyLink(): Promise<void> {
+    const context = getContext(this) as common.UIAbilityContext
+    const wanted = linkButtons(this.mouseConfig)
+    this.linkMapper.reset()
+    if (wanted.length) {
+      try {
+        const grant = await abilityAccessCtrl.createAtManager()
+          .requestPermissionsFromUser(context, ['ohos.permission.ACCESS_BLUETOOTH'])
+        if (grant.authResults[0] !== 0) {
+          this.linkText = '未获得蓝牙权限，组合键仅在此窗口生效'
+          return
+        }
+      } catch {
+        this.linkText = '无法申请蓝牙权限，组合键仅在此窗口生效'
+        return
+      }
+    }
+    mouseLink.onState = (text: string) => { this.linkText = text }
+    mouseLink.onButton = (button: number, down: boolean) => { this.handleLink(button, down) }
+    await keepRunning(context, wanted.length > 0)
+    await mouseLink.update(wanted)
+  }
+
+  private handleLink(button: number, down: boolean): void {
+    if (this.mouseOpen && this.learning) {
+      // A changing value, so pressing the same button twice is still noticed.
+      if (down) this.linkPress = (Math.floor(this.linkPress / 32) + 1) * 32 + button
+      return
+    }
+    if (down) this.linkMapper.press(this.mouseConfig, 0, button, 0, 0, Date.now())
+    else this.linkMapper.release(this.mouseConfig, 0, button, 0, 0, Date.now())
+  }
+
+  private runLinkAction(action: Binding): void {
+    if (typeof action === 'string') this.sendShortcut(action)
+    else if (this.windowActive) this.runMouseAction(action)
+  }
+
+  private sendShortcut(action: string): void {
+    const message = sendMessage(keys.send(parseShortcut(action)?.codes ?? [])) || '已发送 ' + action
+    if (this.mouseOpen) this.mouseNotice = message
+    else this.status = message
+  }
+
   aboutToDisappear(): void {
+    mouseLink.update([])
     this.mapper.reset()
     clearInterval(this.poll)
     this.revision++
@@ -268,9 +325,13 @@ struct Index {
     }.layoutWeight(1)
   }
 
-  private runMouseAction(action: number): void {
-    if (!this.ready || !this.foreground || this.settings || this.mouseOpen || !this.mouseConfig.active) return
-    if (action === 3) {
+  private runMouseAction(action: Binding): void {
+    if (!this.ready || !this.foreground || this.settings || !this.mouseConfig.active) return
+    if (typeof action === 'string') {
+      this.sendShortcut(action)
+    } else if (this.mouseOpen) {
+      this.mouseNotice = '已识别，该操作请返回写字板使用。'
+    } else if (action === 3) {
       this.createNote()
     } else if (action === 4) {
       if (this.flush()) this.refresh()
@@ -284,7 +345,7 @@ struct Index {
   }
 
   private handleMouse(e: MouseEvent): void {
-    if (!this.ready || this.settings || this.mouseOpen || !this.foreground) return
+    if (!this.ready || this.settings || !this.foreground) return
     if (e.action === MouseAction.Press) {
       this.mapper.press(this.mouseConfig, e.deviceId, e.button, e.windowX, e.windowY, Date.now())
     } else if (e.action === MouseAction.Release) {
@@ -295,12 +356,17 @@ struct Index {
   private openMouse(): void {
     if (!this.flush()) return
     this.mapper.reset()
+    this.mouseNotice = ''
     this.mouseOpen = true
   }
 
-  private saveMouse(next: MouseConfig): void {
+  private saveMouse(next: MouseConfig): string {
     writeJson(this.mousePath, JSON.stringify(next))
     this.mouseConfig = next
+    this.applyLink()
+    if (!next.active || !next.bindings.some((b: Binding) => typeof b === 'string')) return ''
+    // An empty list only asks for the system permission.
+    return sendMessage(keys.send([]))
   }
 
   build() {
@@ -308,8 +374,15 @@ struct Index {
       if (this.mouseOpen) {
         MouseSettings({
           initial: this.mouseConfig,
-          persistConfig: (next: MouseConfig) => { this.saveMouse(next) },
-          closePanel: () => { this.mouseOpen = false }
+          notice: this.mouseNotice,
+          linkText: this.linkText,
+          linkPress: this.linkPress,
+          learningChanged: (on: boolean) => { this.learning = on },
+          persistConfig: (next: MouseConfig): string => this.saveMouse(next),
+          closePanel: () => {
+            this.learning = false
+            this.mouseOpen = false
+          }
         }).layoutWeight(1)
       } else if (this.settings) {
         this.options()
@@ -338,7 +411,9 @@ struct Index {
         }.scrollable(ScrollDirection.Horizontal).width('100%').align(Alignment.Start)
         if (this.selected.length > 0) {
           Row() {
+            // Text fields keep mouse events from reaching the page, so they forward them here.
             TextInput({ text: this.title, placeholder: '标题' }).layoutWeight(1).maxLength(128)
+              .onMouse((e: MouseEvent) => { this.handleMouse(e) })
               .onChange((v: string) => { this.title = v; this.changed() })
             Button('删除').onClick(() => { this.remove() })
           }
@@ -348,10 +423,12 @@ struct Index {
             })
             .layoutWeight(1).width('100%').fontSize(this.font).lineHeight(this.font + 6)
             .backgroundColor(Color.Transparent)
+            .onMouse((e: MouseEvent) => { this.handleMouse(e) })
             .onChange((v: string) => { this.draft = v; this.changed() })
         } else {
           Text('新建笔记，或在云设置中连接已有笔记').layoutWeight(1)
         }
+        if (this.linkText) Text(this.linkText).fontSize(13)
         Text(this.status).fontSize(13)
       }
     }.padding(12).width('100%').height('100%')

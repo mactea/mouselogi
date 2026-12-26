@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { MouseMapper, defaults, decodeConfig, pair, tabTarget, buttonIndex,
-  bindingSlot, mappedSlots, gestures } from '../entry/src/main/ets/Mouse.ts'
+  bindingSlot, mappedSlots, gestures, parseShortcut, linkButtons, presets, choicesList, bindingLabel } from '../entry/src/main/ets/Mouse.ts'
 
 test('all 22 stored slots round-trip through the rule editor', () => {
   const slots = Array.from({length:22}, (_, slot) => slot)
@@ -102,4 +102,76 @@ test('settings round trip and malformed bindings are rejected', () => {
   config.bindings[1] = 10
   assert.throws(() => decodeConfig(JSON.stringify(config)))
   assert.throws(() => decodeConfig('{"active":true,"bindings":[]}'))
+})
+
+test('shortcuts accept the Windows spellings and give HarmonyOS key codes', () => {
+  const cases = {
+    ' ctrl + shift + p ': ['Ctrl+Shift+P', [2072,2047,2032]],
+    'P+Control': ['Ctrl+P', [2072,2032]],
+    'Win+D': ['Win+D', [2076,2020]],
+    'Alt+Left': ['Alt+Left', [2045,2014]],
+    'Ctrl+Page-Up': ['Ctrl+PageUp', [2072,2068]],
+    'AltGr': ['RightAlt', [2046]],
+    'Ctrl+Plus': ['Ctrl+Plus', [2072,2058]],
+    'Del': ['Delete', [2071]],
+    'F1': ['F1', [2090]], 'F12': ['F12', [2101]], 'F13': ['F13', [2816]], 'F24': ['F24', [2827]],
+    '0': ['0', [2000]], '9': ['9', [2009]], 'Z': ['Z', [2042]]
+  }
+  for (const [text, [label, codes]] of Object.entries(cases)) {
+    assert.deepEqual(parseShortcut(text), {label, codes}, text)
+  }
+  for (const text of ['', '+', 'Ctrl+', 'Ctrl++C', 'F0', 'F25', 'Hello', '复制', 'A,B', 'Ctrl+' + [...'ABCDEFGHIJKLMNOP'].join('+')]) {
+    assert.equal(parseShortcut(text), undefined, text)
+  }
+})
+
+test('every preset is a canonical shortcut and appears in the action list', () => {
+  assert.equal(presets.length, 15)
+  for (const [name, keys] of presets) {
+    assert.equal(parseShortcut(keys).label, keys)
+    assert.ok(choicesList.includes(keys))
+    assert.equal(bindingLabel(keys), name + '  ' + keys)
+  }
+  assert.equal(bindingLabel('Ctrl+Shift+P'), 'Ctrl+Shift+P')
+})
+
+test('shortcut rules fire, list, round trip and reject bad text', () => {
+  const { click, config, fired, mouse } = fixture()
+  config.bindings[0] = 'Ctrl+C'
+  config.bindings[2] = 'Win+D'
+  config.bindings[pair] = 'Alt+Tab'
+  click(8)
+  click(8, 500)
+  mouse.press(config, 1, 8, 0, 0, 0)
+  mouse.press(config, 1, 16, 0, 0, 10)
+  assert.deepEqual(fired, ['Ctrl+C', 'Win+D', 'Alt+Tab'])
+  assert.deepEqual(mappedSlots(config.bindings), [0,2,7,14,21])
+  assert.deepEqual(decodeConfig(JSON.stringify(config)), config)
+  for (const bad of ['', 'ctrl+c', 'Hello', null, true]) {
+    config.bindings[0] = bad
+    assert.throws(() => decodeConfig(JSON.stringify(config)))
+  }
+})
+
+test('the link takes over only buttons with shortcuts it can run', () => {
+  const config = defaults()
+  config.global = true
+  assert.deepEqual(linkButtons(config), [])
+  config.bindings[0] = 'Win+D'
+  config.bindings[bindingSlot(1, 3)] = 'Ctrl+C'
+  config.bindings[bindingSlot(2, 2)] = 'Win+Tab'
+  assert.deepEqual(linkButtons(config), [8, 4])
+  config.bindings[pair] = 'Alt+Tab'
+  assert.deepEqual(linkButtons(config), [8, 16, 4])
+  config.active = false
+  assert.deepEqual(linkButtons(config), [])
+  config.active = true
+  config.global = false
+  assert.deepEqual(linkButtons(config), [])
+})
+
+test('settings saved before the scope option stay limited to the window', () => {
+  const { global, ...old } = defaults()
+  assert.deepEqual(decodeConfig(JSON.stringify(old)), defaults())
+  assert.throws(() => decodeConfig(JSON.stringify({ ...old, global: 1 })))
 })

@@ -1,5 +1,7 @@
 {
   "name": "entry",
   "version": "1.0.0",
-  "dependencies": {}
+  "dependencies": {
+    "libkeys.so": "file:./src/main/cpp/types/libkeys"
+  }
 }

@@ -1,0 +1,5 @@
+cmake_minimum_required(VERSION 3.5.0)
+project(keys)
+set(CMAKE_CXX_STANDARD 17)
+add_library(keys SHARED keys.cpp)
+target_link_libraries(keys PUBLIC libace_napi.z.so libohinput.so)
