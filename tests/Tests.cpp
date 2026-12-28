@@ -171,6 +171,21 @@ int main()
     StopInput();
     assert(!g_hook && !g_inputWindow.load() && g_pending.empty());
     g_devices.clear();
+    Version version{};
+    assert(ParseVersion("1.10.3",version) && version==(Version{1,10,3}) && version>(Version{1,9,99}));
+    for (auto bad:{"","1","1.2","1.2.","1..2","1.2.3.4","1.2.x","v1.2.3","1.2.123456"}) assert(!ParseVersion(bad,version));
+    assert(CurrentVersion()!=Version{});
+    const std::string hash(64,'a'),head="MouseLogiUpdate/1\nversion=2.0.1\n";
+    Release release;
+    assert(ParseRelease(head+"size=1234\nsha256="+hash+"\n",release));
+    assert(release.version==(Version{2,0,1}) && release.size==1234 && release.sha256==hash);
+    assert(!ParseRelease(head+"size=1234\nsha256="+hash,release)); // Truncated.
+    assert(!ParseRelease(head+"size=0\nsha256="+hash+"\n",release));
+    assert(!ParseRelease(head+"size=999999999\nsha256="+hash+"\n",release));
+    assert(!ParseRelease(head+"size=-1\nsha256="+hash+"\n",release));
+    assert(!ParseRelease(head+"size=1\nsha256="+std::string(64,'g')+"\n",release));
+    assert(!ParseRelease("<html>\n",release) && !ParseRelease("",release));
+    puts("PASS update versions and release information");
     puts("PASS USB/Bluetooth IDs, generic HID isolation, HID++ merge, scoped consumer keys and deduplication");
 
     wchar_t dir[MAX_PATH]{}, file[MAX_PATH]{};
@@ -183,6 +198,18 @@ int main()
     assert(!config_file::AppendTemplates(file,"111111111111",{"# CID0053 = Ctrl+A"}));
     WIN32_FILE_ATTRIBUTE_DATA attrs{};
     assert(GetFileAttributesExW(file,GetFileExInfoStandard,&attrs) && attrs.nFileSizeLow==1048577);
+    assert(DeleteFileW(file));
+    assert(config_file::Save(file,nullptr,"abc"));
+    release={{1,0,0},3,"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"};
+    HANDLE verified=OpenVerified(file,release);
+    assert(verified!=INVALID_HANDLE_VALUE);
+    assert(CreateFileW(file,GENERIC_WRITE,FILE_SHARE_READ|FILE_SHARE_WRITE,nullptr,OPEN_EXISTING,0,nullptr)==INVALID_HANDLE_VALUE);
+    CloseHandle(verified);
+    release.sha256[0]='c';
+    assert(OpenVerified(file,release)==INVALID_HANDLE_VALUE);
+    release.sha256[0]='b';
+    release.size=4;
+    assert(OpenVerified(file,release)==INVALID_HANDLE_VALUE);
     assert(DeleteFileW(file));
     assert(config_file::Save(file,nullptr,profiles));
     assert(!config_file::Save(file,nullptr,""));

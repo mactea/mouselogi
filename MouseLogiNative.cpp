@@ -12,6 +12,10 @@
 #include <shlobj.h>
 #include <shldisp.h>
 #include <exdisp.h>
+#include <sddl.h>
+#include <taskschd.h>
+#include <winhttp.h>
+#include <bcrypt.h>
 #include <wrl/client.h>
 
 #include <algorithm>
@@ -22,6 +26,7 @@
 #include <cstdint>
 #include <cwchar>
 #include <exception>
+#include <functional>
 #include <map>
 #include <string>
 #include <thread>
@@ -36,10 +41,12 @@
 #include "src/MouseCatalog.h"
 #include "src/HidIo.h"
 #include "src/Resource.h"
+#include "src/Version.h"
 
 namespace
 {
 #include "src/Mapping.h"
+    using Microsoft::WRL::ComPtr;
     HHOOK g_hook = nullptr;
     const wchar_t kSingleInstanceMutexName[] = L"Local\\MouseLogiNative.SingleInstance";
     const wchar_t kQuitEventName[] = L"Local\\MouseLogiNative.QuitEvent";
@@ -142,7 +149,6 @@ namespace
     // integrity level. Creating Shell.Application directly would inherit ours.
     HRESULT LaunchFromDesktop(const std::wstring& path)
     {
-        using Microsoft::WRL::ComPtr;
         ComPtr<IShellWindows> windows;
         HRESULT hr = CoCreateInstance(CLSID_ShellWindows, nullptr, CLSCTX_LOCAL_SERVER, IID_PPV_ARGS(&windows));
         if (FAILED(hr)) return hr;
@@ -302,6 +308,7 @@ namespace
 
 #include "src/MediaButtons.h"
 #include "src/Settings.h"
+#include "src/Startup.h"
 #include "src/Temperature.h"
 #include "src/Tray.h"
 
@@ -428,6 +435,9 @@ int RunMouseLogiNative(HINSTANCE instance)
         if (!ParseConfig(bytes,cfg,error)) { AppendLog(Utf8(error)); return 3; }
         return 0;
     }
+    if (HasCommandLineArgument(L"--stop")) return StopRunning() ? 0 : 1;
+    if (HasCommandLineArgument(L"--autostart-on")) return SetStartup(true) ? 0 : 1;
+    if (HasCommandLineArgument(L"--autostart-off")) return SetStartup(false) ? 0 : 1;
     bool quitRequested = HasCommandLineArgument(L"--quit") || HasCommandLineArgument(L"quit");
     bool resetRequested = HasCommandLineArgument(L"--reset") || HasCommandLineArgument(L"reset");
 
@@ -491,6 +501,9 @@ int RunMouseLogiNative(HINSTANCE instance)
     if (!running) MessageBoxW(nullptr,L"无法启动鼠标按键，请关闭其他实例后重试。",L"MouseLogi",MB_ICONERROR);
     if (running && !HasCommandLineArgument(L"--background") && !resetRequested) OpenSettings();
     StartTemperatureMonitor();
+    CleanUpdate();
+    if (HasCommandLineArgument(L"--updated")) ShowBalloon(L"MouseLogi 已更新",L"当前版本 "+VersionText(CurrentVersion()));
+    SetTimer(g_trayWindow,kUpdateTimer,kFirstUpdateCheckMs,nullptr);
     while (running) {
         HANDLE waits[]={quitEvent,watcher};
         DWORD count=watcher==INVALID_HANDLE_VALUE ? 1 : 2;

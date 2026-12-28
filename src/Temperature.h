@@ -22,8 +22,6 @@
         double celsius;
     };
 
-    using Microsoft::WRL::ComPtr;
-
     typedef int (*nvmlInit_t)(void);
     typedef int (*nvmlShutdown_t)(void);
     typedef int (*nvmlDeviceGetCount_t)(unsigned int*);

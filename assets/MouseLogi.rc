@@ -1,5 +1,6 @@
 #pragma code_page(65001)
 #include <windows.h>
+#include "../src/Version.h"
 #include "../src/Resource.h"
 ID_APPICON ICON "assets\\MouseLogi.ico"
 ID_SETTINGS DIALOGEX 0, 0, 338, 301
@@ -25,4 +26,29 @@ BEGIN
     PUSHBUTTON "移除选中项", ID_RESTORE, 14, 268, 85, 21
     DEFPUSHBUTTON "保存设置", IDOK, 170, 268, 74, 21
     PUSHBUTTON "收起到托盘", IDCANCEL, 250, 268, 73, 21
+END
+
+1 VERSIONINFO
+FILEVERSION MOUSELOGI_VERSION_NUMBERS
+PRODUCTVERSION MOUSELOGI_VERSION_NUMBERS
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "080404B0"
+        BEGIN
+            VALUE "CompanyName", "MouseLogi"
+            VALUE "FileDescription", "MouseLogi 鼠标设置"
+            VALUE "FileVersion", MOUSELOGI_VERSION
+            VALUE "InternalName", "MouseLogiNative"
+            VALUE "OriginalFilename", "MouseLogiNative.exe"
+            VALUE "ProductName", "MouseLogi"
+            VALUE "ProductVersion", MOUSELOGI_VERSION
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0804, 1200
+    END
 END

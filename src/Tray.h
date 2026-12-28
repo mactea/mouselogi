@@ -259,6 +259,24 @@
         g_trayVersion4 = false;
     }
 
+    void ShowBalloon(const std::wstring& title, const std::wstring& text)
+    {
+        if (!g_trayIconVisible)
+        {
+            return;
+        }
+
+        NOTIFYICONDATAW data = {};
+        FillTrayData(&data, g_trayWindow);
+        data.uFlags = NIF_INFO;
+        data.dwInfoFlags = NIIF_INFO;
+        lstrcpynW(data.szInfoTitle, title.c_str(), ARRAYSIZE(data.szInfoTitle));
+        lstrcpynW(data.szInfo, text.c_str(), ARRAYSIZE(data.szInfo));
+        Shell_NotifyIconW(NIM_MODIFY, &data);
+    }
+
+#include "Update.h"
+
     void OpenConfigFile()
     {
         if (g_configPath.empty())
@@ -378,6 +396,8 @@
             for (const auto& line:g_temperatureLines) AppendMenuW(menu,MF_GRAYED,0,line.c_str());
         }
         AppendMenuW(menu,MF_SEPARATOR,0,nullptr);
+        AppendUpdateMenu(menu);
+        AppendMenuW(menu,MF_SEPARATOR,0,nullptr);
         AppendMenuW(menu,MF_STRING,kTrayMenuExit,L"退出");
 
         SetWindowPos(hwnd, HWND_TOP, -32000, -32000, 1, 1, SWP_NOOWNERZORDER | SWP_SHOWWINDOW);
@@ -435,6 +455,7 @@
         switch (message)
         {
             case kTemperatureChanged: AddTrayIcon(hwnd); return 0;
+            case kUpdateDone: FinishUpdateJob(); return 0;
             case kAppChange:
                 UpdateApp();
                 return 0;
@@ -482,6 +503,7 @@
             case kTrayCallbackMessage:
                 if (LOWORD(lParam)==WM_MOUSEMOVE || LOWORD(lParam)==NIN_POPUPOPEN) RequestTemperatures();
                 if (LOWORD(lParam)==WM_LBUTTONUP || LOWORD(lParam)==NIN_KEYSELECT) OpenSettings();
+                else if (LOWORD(lParam)==NIN_BALLOONUSERCLICK) PromptUpdate();
                 else if (IsTrayMenuRequest(lParam)) RequestTrayMenu(hwnd);
                 return 0;
             case kTrayShowMenuMessage:
@@ -514,6 +536,11 @@
                     case kTrayMenuReset:
                         ReloadConfig(true);
                         return 0;
+                    case kUpdate:
+                        if (g_available.sha256.empty()) StartUpdateJob(false,true);
+                        else PromptUpdate();
+                        return 0;
+                    case kAutoUpdate: SetAutoUpdate(!AutoUpdate()); return 0;
                     case kTrayMenuExit:
                         SignalQuitEvent();
                         return 0;
@@ -523,6 +550,10 @@
                 break;
 
             case WM_TIMER:
+                if (wParam==kUpdateTimer) {
+                    SetTimer(hwnd,kUpdateTimer,kUpdateIntervalMs,nullptr);
+                    if (AutoUpdate()) StartUpdateJob(false,false);
+                }
                 if (wParam==kScan) { KillTimer(hwnd,kScan); RequestScan(false,g_resume); g_resume=false; }
                 if (wParam==kReload) { KillTimer(hwnd,kReload); ReloadConfig(false); }
                 if (wParam==kRetryTray && AddTrayIcon(hwnd)) KillTimer(hwnd,kRetryTray);

@@ -306,20 +306,3 @@
         ShowWindow(g_settings,SW_RESTORE);
         SetForegroundWindow(g_settings);
     }
-
-    constexpr wchar_t kRunKey[]=L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
-    bool StartsAtLogin()
-    {
-        wchar_t value[1024]{};
-        DWORD size=sizeof(value);
-        return RegGetValueW(HKEY_CURRENT_USER,kRunKey,L"MouseLogiNative",RRF_RT_REG_SZ,nullptr,value,&size)==ERROR_SUCCESS
-               && value==L"\""+GetExePath()+L"\" --background";
-    }
-    void ToggleStartup()
-    {
-        auto command=L"\""+GetExePath()+L"\" --background";
-        LSTATUS result=StartsAtLogin() ? RegDeleteKeyValueW(HKEY_CURRENT_USER,kRunKey,L"MouseLogiNative")
-            : RegSetKeyValueW(HKEY_CURRENT_USER,kRunKey,L"MouseLogiNative",REG_SZ,command.c_str(),
-                              static_cast<DWORD>((command.size()+1)*sizeof(wchar_t)));
-        if (result!=ERROR_SUCCESS) MessageBoxW(g_settings,L"无法更改开机启动设置。",L"MouseLogi",MB_ICONWARNING);
-    }

@@ -50,7 +50,7 @@ if errorlevel 1 exit /b 1
 set "FLAGS=/nologo /std:c++17 /utf-8 /O1 /GL /Gw /MT /EHsc /W4 /DUNICODE /D_UNICODE"
 rem Static C++ runtime plus the Universal CRT that ships with Windows 10 and later.
 set "LINKOPTS=/LTCG /OPT:REF /OPT:ICF /NODEFAULTLIB:libucrt.lib /DEFAULTLIB:ucrt.lib"
-set "LIBS=user32.lib kernel32.lib shell32.lib gdi32.lib hid.lib setupapi.lib psapi.lib advapi32.lib ole32.lib oleaut32.lib wbemuuid.lib"
+set "LIBS=user32.lib kernel32.lib shell32.lib gdi32.lib hid.lib setupapi.lib psapi.lib advapi32.lib ole32.lib oleaut32.lib wbemuuid.lib winhttp.lib bcrypt.lib"
 set "NOTESLIBS=user32.lib kernel32.lib shell32.lib gdi32.lib comctl32.lib comdlg32.lib ole32.lib winhttp.lib bcrypt.lib crypt32.lib"
 rc.exe /nologo /fo "%ML_OUT%\Notes.res" assets\Notes.rc
 if errorlevel 1 exit /b 1

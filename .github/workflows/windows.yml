@@ -14,3 +14,65 @@ jobs:
       - name: Verify the .NET layouts on x86 and x64
         shell: pwsh
         run: .\build.ps1 -Test
+      - uses: actions/upload-artifact@v4
+        with:
+          name: programs
+          path: |
+            bin/native/MouseLogiNative.exe
+            bin/native/MouseLogiNotes.exe
+          if-no-files-found: error
+  package:
+    needs: test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: programs
+          path: programs
+      - name: Install dependencies
+        run: sudo apt-get update && sudo apt-get install -y nsis zip libsystemd-dev
+      - name: Build the Windows installer and the Linux package
+        run: |
+          packaging/windows/package.sh programs packages
+          linux/packaging/build-deb.sh
+          cp linux/dist/*.deb packages/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: packages
+          path: packages
+          if-no-files-found: error
+  installer:
+    needs: package
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: packages
+          path: packages
+      - name: Install, update and uninstall
+        shell: pwsh
+        run: .\packaging\windows\test-installer.ps1 -Setup (Get-Item packages\*-setup.exe).FullName
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: installer
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: packages
+          path: packages
+      - name: Publish
+        run: |
+          grep -qx "version=${TAG#v}" packages/update.txt
+          gh release create "$TAG" packages/* --verify-tag --title "MouseLogi ${TAG#v}" --generate-notes

@@ -1,5 +1,6 @@
 #pragma code_page(65001)
 #include <windows.h>
+#include "../src/Version.h"
 #include "../src/NotesResource.h"
 
 1 ICON "assets\\MouseLogi.ico"
@@ -63,4 +64,29 @@ BEGIN
     PUSHBUTTON "测试连接",ID_TEST,12,176,64,19
     DEFPUSHBUTTON "保存",IDOK,164,176,58,19
     PUSHBUTTON "取消",IDCANCEL,228,176,58,19
+END
+
+1 VERSIONINFO
+FILEVERSION MOUSELOGI_VERSION_NUMBERS
+PRODUCTVERSION MOUSELOGI_VERSION_NUMBERS
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "080404B0"
+        BEGIN
+            VALUE "CompanyName", "MouseLogi"
+            VALUE "FileDescription", "MouseLogi 云写字板"
+            VALUE "FileVersion", MOUSELOGI_VERSION
+            VALUE "InternalName", "MouseLogiNotes"
+            VALUE "OriginalFilename", "MouseLogiNotes.exe"
+            VALUE "ProductName", "MouseLogi"
+            VALUE "ProductVersion", MOUSELOGI_VERSION
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0804, 1200
+    END
 END
