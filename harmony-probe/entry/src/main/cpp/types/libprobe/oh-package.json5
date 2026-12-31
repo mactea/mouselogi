@@ -1,0 +1,6 @@
+{
+  "name": "libprobe.so",
+  "types": "./index.d.ts",
+  "version": "1.0.0",
+  "description": "Mouse hook and shortcut injection checks"
+}

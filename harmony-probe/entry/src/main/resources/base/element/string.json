@@ -1,0 +1,12 @@
+{
+  "string": [
+    {
+      "name": "window_reason",
+      "value": "用于读取窗口名称，测试按应用切换规则。不会截屏"
+    },
+    {
+      "name": "hook_reason",
+      "value": "用于在其他窗口中接收鼠标侧键"
+    }
+  ]
+}
